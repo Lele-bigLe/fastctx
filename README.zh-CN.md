@@ -2,6 +2,8 @@
 
 [English](./README.md) | **简体中文**
 
+> 本分支保留 FastCtx v0.2.6 引擎，新增 [FastCtx Kit v0.3.0](./memory/README.md)，通过同一个 MCP 入口提供文件工具、项目记忆与跨会话交接。打包请使用[配套的 memory-manager 源码](https://github.com/Lele-bigLe/memory-manager/tree/1b55ccb1d1e75d709af4a892fa8d9d7ffc994339)。下方原版安装步骤只安装独立引擎。
+
 ### 面向 AI 智能体的快速、上下文高效的仓库工具。
 
 FastCtx 是一个纯本地的 Rust 工具运行时，通过 MCP 提供文件读取、内容搜索、文件查找、批量替换和 Bash 命令执行能力。

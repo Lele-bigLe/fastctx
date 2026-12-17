@@ -1,0 +1,61 @@
+# FastCtx Kit
+
+一个 stdio MCP 提供 FastCtx 0.2.6 的文件工具、`project_context` 和十个记忆工具。记忆读写与文件提示共享进程内的记忆库，文件操作由随包的 Rust 引擎处理。无需单独启动 memory-manager。FastCtx 的可选 Bash 工具仍由原设置控制。
+
+## 接入方式
+
+Windows 发行目录中，MCP 的 command 填包内 `node.exe` 绝对路径，args 只传包内 `serve.mjs` 的绝对路径，名称建议为 `fastctx_kit`。支持批处理的客户端也可以直接运行 `fastctx-kit.cmd`。默认使用原 memory-manager 的记忆目录，隔离试用时指定环境变量 `MEMORY_MANAGER_DIR` 为独立绝对路径。不要同时注册重复的文件和记忆工具。
+
+在源码目录中用 Windows Node 22 或更高版本离线打包。输入应为可信的 0.2.6 二进制和具有现成依赖的配套 memory-manager 仓库。默认产物在 `dist/fastctx-kit`，也可指定新的输出目录。已有目录不会被覆盖。
+
+```text
+node memory/package.mjs <fastctx.exe> <memory-manager目录> [新的输出目录]
+node memory/serve.mjs <fastctx.exe> <memory-manager目录>
+```
+
+第二条命令用于源码调试。仅此模式允许记忆模块缺失时降级为文件服务。发行包缺少模块时直接报错，以免被误认为完整工具。发行包不含个人记忆、项目源码或会话记录。
+
+## 使用边界
+
+- v0.3 为文件关联建立按绝对路径查找的反向索引。默认记忆库的可再生快照位于 `%LOCALAPPDATA%/FastCtxKit/indexes`，仅含散列、文件属性和总览标志，不写入源码、正文、项目名或原始路径。使用自定义 `MEMORY_MANAGER_DIR` 时默认只在进程内建索引，可另设 `FASTCTX_KIT_INDEX_DIR`。磁盘快照损坏时重建，无法写入时继续使用内存索引。
+- 文件变化后按属性复用未变的索引项。项目总览换根目录会重新计算受影响的路径。实际命中仍回到当前文档检查路径、版本和源码状态。检索摘要、完整读取和详细上下文可以省略已经展示过的自动提示，历史版本、部分章节和截断内容不替代完整结果。
+- `memory_audit` 新增同项目重复正文、相似长行、别名冲突、待办与源码变化并存及混合状态诊断。候选需结合原文和源码核实。工具不自动修改、合并或删除记忆。
+- 统计中的 `startup` 表示进程开始至首次握手响应的用时（含客户端等待），`avgIndexMs` 表示反向索引构建平均耗时，`avgSearchMs` 表示候选检索排序平均耗时，不包括文件加载或项目扫描。旧版统计可继续读取。
+
+- 不使用记忆时，单文件和批量读取均传 `includeMemory:false`，不会查关联、消耗已读标记或改变文件内容。此时也跳过 `project_context` 和 `memory_*`。
+- 本地使用统计默认按天追加到 `%LOCALAPPDATA%/FastCtxKit/stats`，只记工具或启动编号、耗时、文本字符数、文件关联命中、去重条数、分页与错误标志、索引与检索耗时。字符数只计算返回的文本块，不代表 Token。设置 `FASTCTX_KIT_STATS=0` 可关闭，`FASTCTX_KIT_STATS_DIR` 可指定隔离目录。用 `fastctx-kit.cmd --stats` 查看累计数字，avgMs 为平均毫秒数，hits 为关联命中次数，omitted 为省略的重复记忆条数。统计留在本机，无自动上传或清理。
+
+- 新会话接手时，`project_context` 只传项目名可查看最近未完成的交接，指定准确任务名可查看对应进度。使用 memory-manager 的 `memory_handoff` 展开文件与 T3 原始会话链接，`memory_handoff_save` 更新或结束交接。临时进度不参与长期记忆搜索。任务分派仍使用 T3 的模型编排。
+
+- 读取文本时匹配已登记的完整绝对路径，也识别项目根目录链接对应的真实路径。批量读取只取已展示的条目，不按同名文件猜测。提示在原文前单列，原分页尾行保留，额外提示最多 400 个 UTF-16 单元。
+- `project_context` 接收 `project` 和可选的 `task`、`files`，返回摘要、依据、章节、来源状态和一层显式关系。只接受具体项目或 global。跨项目搜索继续用 `memory_search`。不推进基线，不执行全项目扫描。摘要是线索，当前源码和用户说明优先。
+- `maxChars` 默认 1800，范围 400–6000。预算外未展示的候选可重复查询。单条摘要有长度上限，详细内容使用 `memory_read`。去重按 stdio 连接保留最多 512 条记录，初始化握手重置。不同对话若共用同一连接，或在上下文压缩后，传 `refresh: true` 重置该项目的已读状态和未归属具体项目的全局文件提示。没有后台推送，变化在下次匹配时显示。
+- 任务词未命中而文件找到唯一直接候选时，工具可提示补别名。确认同义后用现有 `memory_save` 的 `addAliases` 和 `expectedRevision` 追加，不自动保存查询。未核对的文件状态不会自动标成已核对。
+- 提示可能含项目内部信息，只在允许读取同一记忆库的客户端启用。仅在本地处理，返回的提示和其他 MCP 结果一样会进入当前模型上下文。
+
+## 源码测试
+
+```text
+node --test memory/context.test.mjs
+node --test memory/kit.test.mjs
+node --permission --allow-fs-read=* memory/replay.mjs /absolute/memory-manager /absolute/sessions/YYYY/MM/DD [...]
+```
+
+回放用已有会话中的文本结果和检索参数对照当前记忆库。不执行历史命令，不重放保存或替换，不输出文件内容和查询。只在可信本地环境运行。需要比较排序时可设置 `COMPARE_HEAD=1`，将本机可信 memory-manager 仓库中 `git show HEAD:memory-core.js` 的 UTF-8 输出通过标准输入传入，作为旧实现执行。勿将会话数据传入标准输入。
+
+成品测试可设置 `FASTCTX_KIT_DIR` 指向已打包的 v0.3 目录。回放时设置 `FASTCTX_KIT_BASELINE` 为可信的旧版成品目录（不要同时传 COMPARE_HEAD），即可比较相同记忆库上的文件关联、搜索顺序和上下文。测试磁盘索引复用时，给 `FASTCTX_KIT_INDEX_DIR` 指定独立缓存目录，仅为该目录开放写权限。
+
+按会话文件模拟独立连接，`actual` 按历史顺序执行允许的只读查询，不调用模型，跳过修改操作和项目变化扫描。`files` 是关联与提示处理时间，不含 Rust 读取文件的时间。其他模拟指标把明确指定项目的历史查询映射成 `project_context`。长度只计算提示与上下文文本，不代表总长度或模型 Token 消耗。
+
+## Attribution
+
+This product includes FastCtx
+(https://github.com/yc-duan/fastctx), Copyright (c) 2026 yc-duan,
+used under the Apache License 2.0.
+
+FastCtx is redistributed and/or modified here by the maintainer of
+this distribution. Any such change is that maintainer's own work
+and their sole responsibility. It is not endorsed by, not
+supported by, and not attributable to the author of FastCtx, who
+accepts no liability of any kind arising from this distribution or
+from anything built on top of it.

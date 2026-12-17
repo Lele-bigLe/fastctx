@@ -1,0 +1,164 @@
+// FastCtx Kit owns the stdio connection. Only file and optional shell calls go to Rust.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { createInterface } from "node:readline";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { contextTool, createContext } from "./context.mjs";
+import { record, report } from "./stats.mjs";
+
+if (process.argv[2] === "--stats") {
+  console.log(JSON.stringify(report(), null, 2));
+  process.exit(0);
+}
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const packaged = process.argv.length === 2;
+const [binary, manager] = packaged
+  ? [path.join(root, "engine", process.platform === "win32" ? "fastctx.exe" : "fastctx"), path.join(root, "memory")]
+  : process.argv.slice(2);
+if (!binary || !manager || !path.isAbsolute(binary) || !path.isAbsolute(manager)) {
+  console.error("Usage: node serve.mjs <absolute FastCtx binary> <absolute memory-manager directory>");
+  process.exit(2);
+}
+let context, memory, timings;
+let tools = [];
+if (!process.env.MEMORY_MANAGER_DIR && !process.env.FASTCTX_KIT_INDEX_DIR) {
+  process.env.FASTCTX_KIT_INDEX_DIR = path.join(process.env.LOCALAPPDATA || os.homedir(), "FastCtxKit", "indexes");
+}
+try {
+  const file = path.join(manager, "memory-core.js");
+  if (!existsSync(file)) throw new Error();
+  const core = await import(pathToFileURL(file).href);
+  timings = core.takeMemoryTimings;
+  if (typeof core.linkedMemories !== "function" || typeof core.buildMemoryContext !== "function") throw new Error();
+  const { connectMemoryTools } = await import(pathToFileURL(path.join(manager, "server.js")).href);
+  memory = await connectMemoryTools();
+  tools = (await memory.listTools()).tools;
+  if (!tools.length || tools.some(tool => !tool.name.startsWith("memory_"))) throw new Error("Invalid memory tools");
+  context = createContext(core);
+} catch (error) {
+  if (packaged) throw error;
+  console.error("memory-manager 未就绪，仅提供原版 FastCtx 工具");
+}
+
+const server = spawn(binary, ["serve"], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+const pending = new Map();
+let ready = false;
+function stop(error) {
+  console.error("FastCtx transport closed", error.code || "");
+  server.kill();
+  process.exit(1);
+}
+server.on("error", stop);
+server.stdin.on("error", stop);
+process.stdout.on("error", stop);
+for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.kill());
+
+async function send(stream, line) {
+  if (!stream.write(line + "\n")) await once(stream, "drain");
+}
+
+async function forward(input, output, transform) {
+  for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+    if (!line.trim()) continue;
+    let msg;
+    try { msg = JSON.parse(line); } catch { await send(output, line); continue; }
+    const replacement = await transform(msg);
+    if (replacement?.reply) await send(process.stdout, JSON.stringify(replacement.reply));
+    else await send(output, replacement ? JSON.stringify(msg) : line);
+  }
+}
+
+async function request({ method, id, params }) {
+  if (method === "initialize" && context && id != null) pending.set(id, "initialize");
+  if (method === "notifications/initialized") ready = true;
+  if (!context || !ready || id == null) return;
+  if (method === "tools/list") pending.set(id, null);
+  if (method !== "tools/call" || !params?.name) return;
+  const name = params.name;
+  const call = { name, start: performance.now(), linked: 0, omitted: 0, failed: false };
+  const args = params.arguments ?? {};
+  if (name === contextTool.name || tools.some(tool => tool.name === name)) {
+    let result;
+    try {
+      result = name === contextTool.name
+        ? { content: [{ type: "text", text: context.project(args, call) }] }
+        : await memory.callTool({ name, arguments: args });
+      if (!result.isError) context.observe(name, args, result.structuredContent);
+    } catch (error) {
+      result = { isError: true, content: [{ type: "text", text: error.message }] };
+    }
+    record(call, result, timings?.(name));
+    return { reply: { jsonrpc: "2.0", id, result } };
+  }
+  if (name === "inspect_local_file" && Object.hasOwn(args, "includeMemory")) {
+    if (typeof args.includeMemory !== "boolean") {
+      record(call);
+      return { reply: { jsonrpc: "2.0", id, error: { code: -32602, message: "includeMemory 须为布尔值" } } };
+    }
+    if (args.includeMemory) call.read = args;
+    delete args.includeMemory;
+    pending.set(id, call);
+    return true;
+  }
+  if (name === "inspect_local_file") call.read = args;
+  pending.set(id, call);
+}
+
+const descriptions = {
+  inspect_local_file: "读取绝对路径文件。多个文本用 files 批读。默认附上关联记忆，禁用记忆时传 includeMemory:false。按末尾 Partial 参数续读。",
+  grep: "在文件或目录中按内容搜索，支持正则、上下文、统计。续页按 Partial 提示。",
+  glob: "按路径模式查找文件，不列目录。续页按 Partial 提示。",
+  replace: "机械批量替换。dry_run 预览，max_replacements 限制次数。保留编码和换行，检查并发修改。",
+  memory_context: "需要详细正文、关联或源码变化清单时使用。默认扫描已登记项目，快速查询可传 includeChanges:false。只查待核对项用 view:changes。",
+  memory_search: "按名称、别名、标识符或文件精准检索与查重。不传 query 和 files 时分页浏览，project 为 * 时列项目。",
+  memory_read: "按实体名称读内容，sections 选章节。历史和来源按需传 includeHistory 或 includeSources。截断结果不可用于整篇覆盖。",
+};
+
+function response({ id, method, result }) {
+  if (method || !pending.has(id)) return;
+  const call = pending.get(id);
+  pending.delete(id);
+  if (!result) {
+    if (call?.name) record(call);
+    return;
+  }
+  if (call === "initialize") {
+    context.reset();
+    result.serverInfo = { name: "fastctx-kit", version: "0.3.0", title: "FastCtx Kit" };
+    record({ name: "startup", start: 0, linked: 0, omitted: 0, failed: false }, { content: [] });
+    result.instructions = "明确文件直接读，接手项目用 project_context。复用已见提示，以当前源码为准。禁用记忆时读取传 includeMemory:false，跳过上下文与记忆工具。临时进度用 memory_handoff，长期知识用 memory_save。恢复、删除须用户明确授权。";
+    return true;
+  }
+  if (call === null) {
+    if (!result.tools || result.nextCursor || result.tools.some(t => t.name === contextTool.name)) return;
+    result.tools.push(contextTool, ...tools);
+    for (const tool of result.tools) {
+      if (Object.hasOwn(descriptions, tool.name)) tool.description = descriptions[tool.name];
+      if (tool.name === "inspect_local_file") {
+        tool.inputSchema.properties.includeMemory = {
+          type: "boolean", default: true, description: "false 时仅读文件，跳过记忆查询和已读记录",
+        };
+      }
+    }
+    return true;
+  }
+  if (!call.read) return record(call, result);
+  const count = result.content?.length;
+  try {
+    context.annotate(call.read, result, call);
+    return result.content?.length !== count;
+  } catch {
+    call.failed = true;
+    console.error("已跳过本次记忆提示，文件结果保持原样");
+  } finally {
+    record(call, result, timings?.(call.name));
+  }
+}
+
+forward(process.stdin, server.stdin, request).then(() => server.stdin.end()).catch(stop);
+forward(server.stdout, process.stdout, response).then(() => process.stdin.destroy()).catch(stop);
+server.on("close", code => { process.exitCode = code ?? 1; });
