@@ -1,4 +1,4 @@
-# FastCtx Kit v0.3.2
+# FastCtx Kit v0.3.3
 
 一个 stdio MCP 提供 FastCtx 0.2.6 的文件工具、`project_context` 和十个记忆工具。记忆读写与文件提示共享进程内的记忆库，文件操作由随包的 Rust 引擎处理。无需单独启动 memory-manager。FastCtx 的可选 Bash 工具仍由原设置控制。
 
@@ -30,7 +30,7 @@ node memory/serve.mjs <fastctx.exe> <memory-manager目录>
 - 统计中的 `startup` 表示进程开始至首次握手响应的用时（含客户端等待），`avgIndexMs` 表示反向索引构建平均耗时，`avgSearchMs` 表示候选检索排序平均耗时，不包括文件加载或项目扫描。旧版统计可继续读取。
 
 - 不使用记忆时，单文件和批量读取均传 `includeMemory:false`，不会查关联、消耗已读标记或改变文件内容。此时也跳过 `project_context` 和 `memory_*`。
-- 本地使用统计默认按天追加到 `%LOCALAPPDATA%/FastCtxKit/stats`，只记工具或启动编号、耗时、文本字符数、文件关联命中、去重条数、分页与错误标志、索引与检索耗时。字符数只计算返回的文本块，不代表 Token。设置 `FASTCTX_KIT_STATS=0` 可关闭，`FASTCTX_KIT_STATS_DIR` 可指定隔离目录。用 `fastctx-kit.cmd --stats` 查看累计数字，avgMs 为平均毫秒数，hits 为关联命中次数，omitted 为省略的重复记忆条数。统计留在本机，无自动上传或清理。
+- 本地使用统计默认按天追加到 `%LOCALAPPDATA%/FastCtxKit/stats`，只记工具或启动编号、耗时、文本字符数、文件关联命中、去重条数、分页与错误标志、索引与检索耗时。字符数只计算返回的文本块，不代表 Token。默认目录保留含当天在内的最近 30 个本地自然日，每个进程每天首次记录时清理过期的日期 TSV 文件。统计留在本机，不自动上传。设置 `FASTCTX_KIT_STATS=0` 可关闭记录和清理，`FASTCTX_KIT_STATS_DIR` 指定的自定义目录由调用方自行管理。用 `fastctx-kit.cmd --stats` 只读查看现有统计，avgMs 为平均毫秒数，hits 为关联命中次数，omitted 为省略的重复记忆条数。
 
 - 新会话接手时，`project_context` 只传项目名可查看最近未完成的交接，指定准确任务名可查看对应进度。使用 memory-manager 的 `memory_handoff` 展开文件与 T3 原始会话链接，`memory_handoff_save` 更新或结束交接。临时进度不参与长期记忆搜索。任务分派仍使用 T3 的模型编排。
 

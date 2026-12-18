@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -9,7 +9,26 @@ const names = ["inspect_local_file", "grep", "glob", "replace", "project_context
   "run", "run_background", "job_output", "job_kill", "job_list", "startup"];
 const dir = process.env.FASTCTX_KIT_STATS_DIR || path.join(process.env.LOCALAPPDATA || os.homedir(), "FastCtxKit", "stats");
 let disabled = process.env.FASTCTX_KIT_STATS === "0";
-let initialized = false;
+let lastDay;
+const dailyFile = /^\d{4}-\d\d-\d\d\.tsv$/;
+
+function pruneStats(day) {
+  // Custom destinations can contain unrelated TSVs. Only manage our private directory.
+  if (process.env.FASTCTX_KIT_STATS_DIR) return;
+  try {
+    if (!lstatSync(dir).isDirectory() || !lstatSync(path.dirname(dir)).isDirectory()) return;
+    const cutoff = new Date(day);
+    cutoff.setUTCDate(cutoff.getUTCDate() - 29);
+    const oldest = cutoff.toISOString().slice(0, 10);
+    for (const file of readdirSync(dir, { withFileTypes: true })) {
+      if (!file.isFile() || !dailyFile.test(file.name)) continue;
+      const date = file.name.slice(0, 10);
+      if (date >= oldest || !Number.isFinite(Date.parse(date)) ||
+          new Date(date).toISOString().slice(0, 10) !== date) continue;
+      try { unlinkSync(path.join(dir, file.name)); } catch { /* Busy or pruned by a peer. */ }
+    }
+  } catch { /* Retention must not disable recording. */ }
+}
 
 export function record(call, result, { indexMicros = 0, searchMicros = 0 } = {}) {
   const id = names.indexOf(call.name);
@@ -21,11 +40,12 @@ export function record(call, result, { indexMicros = 0, searchMicros = 0 } = {})
     const page = Boolean(/^\(Partial:/m.test(parts.at(-1)?.text?.slice(-4096) || "") ||
       result?.structuredContent?.nextOffset != null || result?.structuredContent?.reviewQueue?.nextOffset != null);
     const row = [id, ms, chars, call.linked, call.omitted, Number(page), Number(!result || result.isError || call.failed), indexMicros, searchMicros];
-    if (!initialized) {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      initialized = true;
-    }
     const day = new Date().toLocaleDateString("sv-SE");
+    if (lastDay !== day) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      pruneStats(day);
+      lastDay = day;
+    }
     appendFileSync(path.join(dir, day + ".tsv"), row.join("\t") + "\n", { mode: 0o600 });
   } catch {
     disabled = true;
@@ -40,8 +60,14 @@ export function report() {
     if (error.code !== "ENOENT") throw error;
     return [];
   }
-  for (const file of files.filter(f => /^\d{4}-\d\d-\d\d\.tsv$/.test(f))) {
-    for (const line of readFileSync(path.join(dir, file), "utf8").split("\n")) {
+  for (const file of files.filter(f => dailyFile.test(f))) {
+    let content;
+    try { content = readFileSync(path.join(dir, file), "utf8"); }
+    catch (error) {
+      if (error.code === "ENOENT") continue; // Another process just pruned the file.
+      throw error;
+    }
+    for (const line of content.split("\n")) {
       if (!/^\d+(?:\t\d+){6}(?:\t\d+\t\d+)?$/.test(line)) continue;
       const [id, ms, chars, hits, omitted, pages, errors, index = 0, search = 0] = line.split("\t").map(Number);
       if (!names[id]) continue;

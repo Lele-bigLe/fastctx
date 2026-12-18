@@ -2,7 +2,7 @@
 
 [English](./README.md) | **简体中文**
 
-> 本分支保留 FastCtx v0.2.6 引擎，新增 [FastCtx Kit v0.3.2](./memory/README.md)，通过同一个 MCP 入口提供文件工具、项目记忆与跨会话交接。打包请使用[配套的 memory-manager 源码](https://github.com/Lele-bigLe/memory-manager/tree/39319e48034288f0c6871f35576cb00253b5c8f8)。下方原版安装步骤只安装独立引擎。
+> 本分支保留 FastCtx v0.2.6 引擎，新增 [FastCtx Kit v0.3.3](./memory/README.md)，通过同一个 MCP 入口提供文件工具、项目记忆与跨会话交接。打包请使用[配套的 memory-manager 源码](https://github.com/Lele-bigLe/memory-manager/tree/39319e48034288f0c6871f35576cb00253b5c8f8)。下方原版安装步骤只安装独立引擎。
 
 ### 面向 AI 智能体的快速、上下文高效的仓库工具。
 

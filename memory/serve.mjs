@@ -129,7 +129,7 @@ function response({ id, method, result }) {
   }
   if (call === "initialize") {
     context.reset();
-    result.serverInfo = { name: "fastctx-kit", version: "0.3.2", title: "FastCtx Kit" };
+    result.serverInfo = { name: "fastctx-kit", version: "0.3.3", title: "FastCtx Kit" };
     record({ name: "startup", start: 0, linked: 0, omitted: 0, failed: false }, { content: [] });
     result.instructions = "读源码、搜内容、找文件优先用 inspect_local_file、grep、glob，能力不足再用终端。接手项目用 project_context，复用已见提示，以当前源码为准。禁用记忆时读取传 includeMemory:false，跳过上下文与记忆工具。临时进度用 memory_handoff，长期知识用 memory_save。恢复、删除须用户明确授权。";
     return true;

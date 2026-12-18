@@ -13,6 +13,41 @@ const sdk = join(kit, "memory/node_modules/@modelcontextprotocol/sdk/dist/esm/cl
 const { Client } = await import(pathToFileURL(join(sdk, "index.js")));
 const { StdioClientTransport } = await import(pathToFileURL(join(sdk, "stdio.js")));
 
+test("统计含当天保留 30 个自然日，跨天补清且不清理自定义目录", t => {
+  const root = mkdtempSync(join(tmpdir(), "fastctx-kit-retention-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "FastCtxKit", "stats");
+  mkdirSync(dir, { recursive: true });
+  const keep = ["2024-03-02.tsv", "2023-02-29.tsv", "notes.tsv", "2022-01-01.tsv.bak"];
+  const files = ["2024-02-29.tsv", "2024-03-01.tsv", ...keep];
+  for (const name of files) writeFileSync(join(dir, name), "2\t1\t2\t0\t0\t0\t0\n");
+  const script = `
+    import { record } from "./stats.mjs";
+    import { mock } from "node:test";
+    import { readdirSync } from "node:fs";
+    import { join } from "node:path";
+    const dir = join(process.env.LOCALAPPDATA, "FastCtxKit", "stats");
+    mock.timers.enable({ apis: ["Date"], now: new Date(2024, 2, 30, 12) });
+    for (let i = 0; i < 2; i++) {
+      record({ name: "glob", start: performance.now(), linked: 0, omitted: 0 }, { content: [] });
+      console.log(JSON.stringify(readdirSync(dir).sort()));
+      mock.timers.tick(86400000);
+    }
+  `;
+  function run(custom) {
+    const out = execFileSync(join(kit, "node.exe"), ["--input-type=module", "-e", script], {
+      cwd: kit, encoding: "utf8", windowsHide: true, env: { ...process.env, LOCALAPPDATA: root,
+        FASTCTX_KIT_STATS: "1", FASTCTX_KIT_STATS_DIR: custom ? dir : "" },
+    });
+    return out.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  }
+  const days = ["2024-03-30.tsv", "2024-03-31.tsv"];
+  assert.deepEqual(run(true)[1], [...files, ...days].sort());
+  const [first, second] = run(false);
+  assert.deepEqual(first, ["2024-03-01.tsv", ...keep, ...days].sort());
+  assert.deepEqual(second, [...keep, ...days].sort());
+});
+
 test("单入口跨连接完成文件、记忆、进度、并发冲突和历史恢复", { timeout: 60000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), "fastctx-kit-test-"));
   const root = join(dir, "sample 项目");
@@ -34,7 +69,7 @@ test("单入口跨连接完成文件、记忆、进度、并发冲突和历史�
       env: { MEMORY_MANAGER_DIR: join(dir, "isolated"), FASTCTX_KIT_STATS_DIR: stats, FASTCTX_KIT_INDEX_DIR: indexes }, stderr: "pipe",
     }));
     assert.equal(client.getServerVersion().name, "fastctx-kit");
-    assert.equal(client.getServerVersion().version, "0.3.2");
+    assert.equal(client.getServerVersion().version, "0.3.3");
     const { tools } = await client.listTools();
     assert.equal(tools.find(tool => tool.name === "inspect_local_file").inputSchema.properties.includeMemory.default, true);
     const names = tools.map(tool => tool.name);
