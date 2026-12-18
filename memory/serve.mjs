@@ -109,7 +109,7 @@ async function request({ method, id, params }) {
 }
 
 const descriptions = {
-  inspect_local_file: "读取绝对路径文件。多个文本用 files 批读。默认附上关联记忆，禁用记忆时传 includeMemory:false。按末尾 Partial 参数续读。",
+  inspect_local_file: "已知路径优先用此工具读源码并获取关联记忆。传普通绝对路径，多个文本用 files 批读。禁用记忆时传 includeMemory:false。按末尾 Partial 参数续读。",
   grep: "在文件或目录中按内容搜索，支持正则、上下文、统计。续页按 Partial 提示。",
   glob: "按路径模式查找文件，不列目录。续页按 Partial 提示。",
   replace: "机械批量替换。dry_run 预览，max_replacements 限制次数。保留编码和换行，检查并发修改。",
@@ -128,9 +128,9 @@ function response({ id, method, result }) {
   }
   if (call === "initialize") {
     context.reset();
-    result.serverInfo = { name: "fastctx-kit", version: "0.3.0", title: "FastCtx Kit" };
+    result.serverInfo = { name: "fastctx-kit", version: "0.3.1", title: "FastCtx Kit" };
     record({ name: "startup", start: 0, linked: 0, omitted: 0, failed: false }, { content: [] });
-    result.instructions = "明确文件直接读，接手项目用 project_context。复用已见提示，以当前源码为准。禁用记忆时读取传 includeMemory:false，跳过上下文与记忆工具。临时进度用 memory_handoff，长期知识用 memory_save。恢复、删除须用户明确授权。";
+    result.instructions = "读源码、搜内容、找文件优先用 inspect_local_file、grep、glob，能力不足再用终端。接手项目用 project_context，复用已见提示，以当前源码为准。禁用记忆时读取传 includeMemory:false，跳过上下文与记忆工具。临时进度用 memory_handoff，长期知识用 memory_save。恢复、删除须用户明确授权。";
     return true;
   }
   if (call === null) {

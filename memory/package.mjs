@@ -55,6 +55,8 @@ for (const file of ["NOTICE", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md", "THIR
 for (const file of ["package.json", "memory-core.js", "memory-format.js", "project-changes.js", "server.js"]) {
   copy(path.join(manager, file), path.join("memory", file));
 }
+const skill = "skills/project-memory/SKILL.md";
+copy(path.join(manager, skill), skill);
 for (const [name] of modules) {
   const root = path.join(manager, name);
   cpSync(root, path.join(output, "memory", name), {

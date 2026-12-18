@@ -1,4 +1,4 @@
-# FastCtx Kit
+# FastCtx Kit v0.3.1
 
 一个 stdio MCP 提供 FastCtx 0.2.6 的文件工具、`project_context` 和十个记忆工具。记忆读写与文件提示共享进程内的记忆库，文件操作由随包的 Rust 引擎处理。无需单独启动 memory-manager。FastCtx 的可选 Bash 工具仍由原设置控制。
 
@@ -16,6 +16,9 @@ node memory/serve.mjs <fastctx.exe> <memory-manager目录>
 第二条命令用于源码调试。仅此模式允许记忆模块缺失时降级为文件服务。发行包缺少模块时直接报错，以免被误认为完整工具。发行包不含个人记忆、项目源码或会话记录。
 
 ## 使用边界
+
+- 发行包附带可选的 `skills/project-memory/SKILL.md`。需要时将 `project-memory` 目录导入客户端或技能管理器，已有同名技能时更新原入口。
+- 读源码、搜内容和找文件优先用 `inspect_local_file`、`grep` 和 `glob`。新建记忆时，若已核对全部 `metadata.files` 且实体或同项目总览有 `projectRoot`，同次保存传 `refreshSources:true` 建快照。刷新会重算全部来源，部分核对时保持关闭。保存后直接复用返回的 `revision`。
 
 - v0.3 为文件关联建立按绝对路径查找的反向索引。默认记忆库的可再生快照位于 `%LOCALAPPDATA%/FastCtxKit/indexes`，仅含散列、文件属性和总览标志，不写入源码、正文、项目名或原始路径。使用自定义 `MEMORY_MANAGER_DIR` 时默认只在进程内建索引，可另设 `FASTCTX_KIT_INDEX_DIR`。磁盘快照损坏时重建，无法写入时继续使用内存索引。
 - 文件变化后按属性复用未变的索引项。项目总览换根目录会重新计算受影响的路径。实际命中仍回到当前文档检查路径、版本和源码状态。检索摘要、完整读取和详细上下文可以省略已经展示过的自动提示，历史版本、部分章节和截断内容不替代完整结果。

@@ -34,7 +34,7 @@ test("单入口跨连接完成文件、记忆、进度、并发冲突和历史�
       env: { MEMORY_MANAGER_DIR: join(dir, "isolated"), FASTCTX_KIT_STATS_DIR: stats, FASTCTX_KIT_INDEX_DIR: indexes }, stderr: "pipe",
     }));
     assert.equal(client.getServerVersion().name, "fastctx-kit");
-    assert.equal(client.getServerVersion().version, "0.3.0");
+    assert.equal(client.getServerVersion().version, "0.3.1");
     const { tools } = await client.listTools();
     assert.equal(tools.find(tool => tool.name === "inspect_local_file").inputSchema.properties.includeMemory.default, true);
     const names = tools.map(tool => tool.name);

@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-> This fork keeps the FastCtx v0.2.6 engine and adds [FastCtx Kit v0.3.0](./memory/README.md). The Kit combines file tools, project memory and session handoffs in one MCP server. Use the [matching memory-manager source](https://github.com/Lele-bigLe/memory-manager/tree/1b55ccb1d1e75d709af4a892fa8d9d7ffc994339) to build the Kit. The upstream installation steps below install the standalone engine.
+> This fork keeps the FastCtx v0.2.6 engine and adds [FastCtx Kit v0.3.1](./memory/README.md). The Kit combines file tools, project memory and session handoffs in one MCP server. Use the [matching memory-manager source](https://github.com/Lele-bigLe/memory-manager/tree/fc60b8b20dd8ee8d1ee5de5e1324600961b2aa2e) to build the Kit. The upstream installation steps below install the standalone engine.
 
 ### Fast, context-efficient repository tools for AI agents.
 
