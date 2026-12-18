@@ -23,6 +23,7 @@ const times = [];
 const baselineTimes = [];
 const searches = [], oldSearches = [];
 const actual = { readMemory: 0, changedReads: 0, linkedCompared: 0, changedLinks: 0, contextsCompared: 0, changedContexts: 0,
+  projectCalls: 0, changedProjects: 0, changedHints: 0, changedSearches: 0,
   previousHints: 0, currentHints: 0, previousChars: 0, currentChars: 0, changedWarningsLost: 0 };
 function measure(samples, fn) {
   const start = performance.now();
@@ -82,6 +83,7 @@ for (const day of days) {
             if (JSON.stringify(core.linkedMemories(paths)) !== JSON.stringify(baseline.linkedMemories(paths))) actual.changedLinks++;
           }
           if (previousHint) actual.previousHints++;
+          if (previousHint !== currentHint) actual.changedHints++;
           if (currentHint) actual.currentHints++;
           actual.previousChars += previousHint.length;
           actual.currentChars += currentHint.length;
@@ -108,29 +110,37 @@ for (const day of days) {
       if (!["mcp__memory_manager","mcp__fastctx_kit"].includes(call.namespace) ||
           !["memory_search", "memory_context", "memory_read", "project_context"].includes(call.name)) continue;
       const inputArgs = JSON.parse(call.arguments);
-      const { project, task, query, files, limit } = inputArgs;
+      const { project, task, query, queries, files, limit } = inputArgs;
       if (call.name === "memory_read") {
         const read = library => library.readMemory(inputArgs.name, inputArgs.revision, {includeSources:false,includeHistory:false,...inputArgs});
         const result = read(core);
-        if (compare && JSON.stringify(result) !== JSON.stringify(read(baseline))) actual.changedReads++;
+        if (compare) {
+          const prior = read(baseline);
+          old.observe?.(call.name, inputArgs, prior);
+          if (JSON.stringify(result) !== JSON.stringify(prior)) actual.changedReads++;
+        }
         live.observe(call.name, inputArgs, result);
         actual.readMemory++;
         continue;
       }
       if (call.name === "project_context") {
-        live.project(inputArgs);
-        old?.project(inputArgs);
+        actual.projectCalls++;
+        const current = live.project(inputArgs);
+        if (old && current !== old.project(inputArgs)) actual.changedProjects++;
         continue;
       }
       if (call.name === "memory_search") {
-        const find = library => library.searchMemories(query, { project, files, limit, includeDeprecated: inputArgs.includeDeprecated, maxLimit: 20 });
+        const find = library => library.searchMemories(query, { project, queries, files, limit, includeDeprecated: inputArgs.includeDeprecated, maxLimit: 20 });
         const results = measure(searches, () => find(core));
         live.observe(call.name, inputArgs, { results });
         const current = results.map(hit => hit.name);
         stats.searches++;
         if (current.length) stats.searchMatches++;
         if (baseline) {
-          const before = measure(oldSearches, () => find(baseline)).map(hit => hit.name);
+          const prior = measure(oldSearches, () => find(baseline));
+          old?.observe?.(call.name, inputArgs, { results: prior });
+          if (JSON.stringify(prior) !== JSON.stringify(results)) actual.changedSearches++;
+          const before = prior.map(hit => hit.name);
           if (current[0] !== before[0] && results[0]?.matchReason === "别名精确匹配") stats.newTopByExactAlias++;
           ranks.push({ unchanged: JSON.stringify(current) === JSON.stringify(before),
             lost: before.filter(n => !current.includes(n)).length, top: current[0] === before[0] });
@@ -143,7 +153,9 @@ for (const day of days) {
         live.observe(call.name, inputArgs, current);
         if (compare) {
           actual.contextsCompared++;
-          if (JSON.stringify(current) !== JSON.stringify(baseline.buildMemoryContext(input))) actual.changedContexts++;
+          const prior = baseline.buildMemoryContext(input);
+          old.observe?.(call.name, inputArgs, prior);
+          if (JSON.stringify(current) !== JSON.stringify(prior)) actual.changedContexts++;
         }
       }
       if (!project || project === "*") continue;

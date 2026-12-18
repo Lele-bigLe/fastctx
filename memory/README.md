@@ -1,4 +1,4 @@
-# FastCtx Kit v0.3.1
+# FastCtx Kit v0.3.2
 
 一个 stdio MCP 提供 FastCtx 0.2.6 的文件工具、`project_context` 和十个记忆工具。记忆读写与文件提示共享进程内的记忆库，文件操作由随包的 Rust 引擎处理。无需单独启动 memory-manager。FastCtx 的可选 Bash 工具仍由原设置控制。
 
@@ -16,6 +16,10 @@ node memory/serve.mjs <fastctx.exe> <memory-manager目录>
 第二条命令用于源码调试。仅此模式允许记忆模块缺失时降级为文件服务。发行包缺少模块时直接报错，以免被误认为完整工具。发行包不含个人记忆、项目源码或会话记录。
 
 ## 使用边界
+
+- 维护已有记忆时，已知准确名称且有足够上下文，可直接传 `name` 与局部改动。Kit 在同一连接内保留最近 512 条已展示或成功保存的版本，支持项目摘要、文件提示、检索和当前版本读取。未展示的候选和历史读取不提供版本。重连、刷新或版本淘汰后，缺失时再读。传入的 `expectedRevision` 优先，冲突需读最新内容合并。
+- 不传版本的 `content` 只用于新建。整篇覆盖须显式传版本，不能用截断内容覆盖。恢复、删除和交接继续按各自的授权与版本规则执行。
+- 查重用 `memory_search({project:"demo",queries:["用户管理","pwdExpTime"],files:["src/users.vue"]})`。每组独立匹配，按实体保留最强命中，共用一个 `limit`。明确要修改哪条记忆时无需例行搜索。
 
 - 发行包附带可选的 `skills/project-memory/SKILL.md`。需要时将 `project-memory` 目录导入客户端或技能管理器，已有同名技能时更新原入口。
 - 读源码、搜内容和找文件优先用 `inspect_local_file`、`grep` 和 `glob`。新建记忆时，若已核对全部 `metadata.files` 且实体或同项目总览有 `projectRoot`，同次保存传 `refreshSources:true` 建快照。刷新会重算全部来源，部分核对时保持关闭。保存后直接复用返回的 `revision`。

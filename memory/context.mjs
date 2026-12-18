@@ -47,6 +47,26 @@ function describe(entry, automatic) {
 // Each stdio connection owns its receipts. Never persist queries or copy source text.
 export function createContext(core) {
   const seen = new Map();
+  // Only revisions actually shown on this connection can guard a later partial save.
+  const revisions = new Map();
+  function track(entry, scope = entry.project) {
+    if (!entry.revision || !entry.name) return;
+    revisions.delete(entry.name);
+    revisions.set(entry.name, { revision: entry.revision, project: entry.project, scope });
+    if (revisions.size > 512) revisions.delete(revisions.keys().next().value);
+  }
+  function prepareSave(args) {
+    if (args.expectedRevision !== undefined) return args;
+    const last = revisions.get(args.name);
+    if (args.content !== undefined) {
+      // A full document without an explicit revision is a create, never a blind overwrite.
+      return { ...args, expectedRevision: "" };
+    }
+    if (!last || (args.project && args.project !== last.project)) {
+      throw new Error("未找到该实体的连接版本，请用 memory_read 读取，或传已知的 expectedRevision");
+    }
+    return { ...args, expectedRevision: last.revision };
+  }
   function remember(key, receipt) {
     seen.set(key, receipt);
     while (seen.size > 512) seen.delete(seen.keys().next().value);
@@ -55,9 +75,25 @@ export function createContext(core) {
   // Only suppress automatic hints. An explicit request for detail must still return its result.
   function observe(name, args, data) {
     if (!data) return;
+    if (name === "memory_delete" || name === "memory_restore") {
+      revisions.delete(args.name);
+      return;
+    }
+    if (name === "memory_save") {
+      const last = revisions.get(data.name);
+      const project = args.project || last?.project || (data.name.includes("::") ? data.name.split("::")[0] : "global");
+      track({ name: data.name, project, revision: data.revision }, last?.scope || project);
+      return;
+    }
+    if (name === "memory_read" && data.found && !data.historical && !args.revision && !data.contentTruncated) track(data);
+    if (name === "memory_search" || name === "memory_context") {
+      for (const entry of data.results || data.entries || []) {
+        if (!entry.contentTruncated && entry.status !== "deprecated") track(entry, args.project === "*" ? entry.project : args.project);
+      }
+    }
     let entries;
     if (name === "memory_context") entries = (data.entries || []).filter(e => !e.contentTruncated);
-    else if (name === "memory_read" && data.found && !data.historical && !data.contentTruncated && !args.sections) entries = [data];
+    else if (name === "memory_read" && data.found && !data.historical && !args.revision && !data.contentTruncated && !args.sections) entries = [data];
     else if (name === "memory_search") entries = (data.results || []).filter(e => e.summary);
     else return;
     for (const entry of entries) {
@@ -95,6 +131,7 @@ export function createContext(core) {
         continue;
       }
       lines.push(item);
+      if (item.includes(entry.name)) track(entry, project);
       const receipt = { project, revision: entry.revision, states, limit };
       remember(key, receipt);
       if (!automatic) {
@@ -116,6 +153,9 @@ export function createContext(core) {
     }
     project = project.trim();
     if (refresh) {
+      for (const [name, last] of revisions) {
+        if (last.project === project || last.scope === project || last.scope === "global") revisions.delete(name);
+      }
       for (const [key, value] of seen) {
         if (value.project === project || value.project === "global" && key.startsWith('[true,')) seen.delete(key);
       }
@@ -167,5 +207,5 @@ export function createContext(core) {
     const message = render(entries, true, 380, undefined, counts);
     if (message) content.unshift({ type: "text", text: "关联记忆（参考，源码优先）\n" + message + "\n" });
   }
-  return { project, annotate, observe, reset: () => seen.clear() };
+  return { project, annotate, observe, prepareSave, reset() { seen.clear(); revisions.clear(); } };
 }

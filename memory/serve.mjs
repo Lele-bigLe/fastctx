@@ -86,7 +86,7 @@ async function request({ method, id, params }) {
     try {
       result = name === contextTool.name
         ? { content: [{ type: "text", text: context.project(args, call) }] }
-        : await memory.callTool({ name, arguments: args });
+        : await memory.callTool({ name, arguments: name === "memory_save" ? context.prepareSave(args) : args });
       if (!result.isError) context.observe(name, args, result.structuredContent);
     } catch (error) {
       result = { isError: true, content: [{ type: "text", text: error.message }] };
@@ -114,7 +114,8 @@ const descriptions = {
   glob: "按路径模式查找文件，不列目录。续页按 Partial 提示。",
   replace: "机械批量替换。dry_run 预览，max_replacements 限制次数。保留编码和换行，检查并发修改。",
   memory_context: "需要详细正文、关联或源码变化清单时使用。默认扫描已登记项目，快速查询可传 includeChanges:false。只查待核对项用 view:changes。",
-  memory_search: "按名称、别名、标识符或文件精准检索与查重。不传 query 和 files 时分页浏览，project 为 * 时列项目。",
+  memory_search: "查重时用 queries 一次传入多组名称、别名或标识符，可同时传 files。单个词用 query。结果按实体去重，limit 限制总数。已有足够上下文时直接局部保存。",
+  memory_save: "已召回且内容足够时，用准确 name 和差量直接保存。同连接局部更新可省略 expectedRevision，自动复用已展示或已保存的版本。冲突先读最新内容合并。新建传 content、keywords、type、project，全部来源核对且有根目录时同传 refreshSources:true。已有实体整篇覆盖必须显式传版本。",
   memory_read: "按实体名称读内容，sections 选章节。历史和来源按需传 includeHistory 或 includeSources。截断结果不可用于整篇覆盖。",
 };
 
@@ -128,7 +129,7 @@ function response({ id, method, result }) {
   }
   if (call === "initialize") {
     context.reset();
-    result.serverInfo = { name: "fastctx-kit", version: "0.3.1", title: "FastCtx Kit" };
+    result.serverInfo = { name: "fastctx-kit", version: "0.3.2", title: "FastCtx Kit" };
     record({ name: "startup", start: 0, linked: 0, omitted: 0, failed: false }, { content: [] });
     result.instructions = "读源码、搜内容、找文件优先用 inspect_local_file、grep、glob，能力不足再用终端。接手项目用 project_context，复用已见提示，以当前源码为准。禁用记忆时读取传 includeMemory:false，跳过上下文与记忆工具。临时进度用 memory_handoff，长期知识用 memory_save。恢复、删除须用户明确授权。";
     return true;
@@ -138,6 +139,11 @@ function response({ id, method, result }) {
     result.tools.push(contextTool, ...tools);
     for (const tool of result.tools) {
       if (Object.hasOwn(descriptions, tool.name)) tool.description = descriptions[tool.name];
+      if (tool.name === "memory_save") {
+        const fields = tool.inputSchema.properties;
+        fields.expectedRevision.description = "显式版本优先。同连接局部更新默认沿用已见版本，缺版本才读取。整篇覆盖须显式传版本。";
+        fields.addAliases.description = "只追加已确认的别名，沿用局部更新的版本规则，不与 content 或 metadata.aliases 同传";
+      }
       if (tool.name === "inspect_local_file") {
         tool.inputSchema.properties.includeMemory = {
           type: "boolean", default: true, description: "false 时仅读文件，跳过记忆查询和已读记录",

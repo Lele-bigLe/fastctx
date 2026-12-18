@@ -143,16 +143,44 @@ test("批量读取只关联真正显示的文件，保留错误和分页尾行",
 
 test("预算外的记忆下一次继续，刷新只重置指定项目，不跨连接", () => {
   const core = { buildMemoryContext: ({ project }) => ({
-    entries: ["One", "Two", "Three"].map(name => ({ ...topic(name, []), project })), omitted: [],
+    entries: ["One", "Two", "Three"].map(name => ({ ...topic(project + "::" + name, []), project })), omitted: [],
   }) };
   const ctx = createContext(core);
   const input = { project: "sample", maxChars: 400 };
   const first = ctx.project(input);
   assert.ok(first.length <= 400 && first.includes("还有"));
+  assert.equal(ctx.prepareSave({ name: "sample::One" }).expectedRevision, "1");
+  assert.throws(() => ctx.prepareSave({ name: "sample::Three" }), /expectedRevision/);
   assert.equal(createContext(core).project(input), first);
   assert.match(ctx.project(input), /Three/);
   assert.match(ctx.project(input), /无变化/);
   ctx.project({ project: "other", refresh: true });
   assert.match(ctx.project(input), /无变化/);
   assert.equal(ctx.project({ ...input, refresh: true }), first);
+  assert.throws(() => ctx.prepareSave({ name: "sample::Three" }), /expectedRevision/);
+  assert.equal(ctx.prepareSave({ name: "other::Three" }).expectedRevision, "1");
+});
+
+test("历史、截断、跨项目、重置和整篇保存不能盲用连接版本", () => {
+  const ctx = createContext({});
+  const entry = { ...topic("legacy", []), found: true };
+  const partial = { name: entry.name, metadata: { summary: "new" } };
+  const missing = () => assert.throws(() => ctx.prepareSave(partial), /expectedRevision/);
+  ctx.observe("memory_read", {}, { ...entry, historical: true });
+  ctx.observe("memory_read", {}, { ...entry, contentTruncated: true });
+  missing();
+  ctx.observe("memory_search", { project: "sample" }, { results: [entry] });
+  assert.equal(ctx.prepareSave(partial).expectedRevision, "1");
+  assert.throws(() => ctx.prepareSave({ ...partial, project: "other" }), /expectedRevision/);
+  assert.equal(ctx.prepareSave({ name: entry.name, content: "full" }).expectedRevision, "");
+  ctx.observe("memory_restore", partial, {});
+  missing();
+  ctx.observe("memory_context", { project: "sample" }, { entries: [entry] });
+  assert.equal(ctx.prepareSave(partial).expectedRevision, "1");
+  ctx.observe("memory_delete", partial, {});
+  missing();
+  ctx.observe("memory_read", { sections: ["A"] }, entry);
+  assert.equal(ctx.prepareSave(partial).expectedRevision, "1");
+  ctx.reset();
+  missing();
 });
