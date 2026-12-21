@@ -244,6 +244,7 @@ fn collect_matches(
         return Err("Request cancelled.".to_string());
     }
     let mut builder = WalkBuilder::new(&root.native);
+    builder.filter_entry(matcher.directory_filter(&root.native));
     match filter_mode {
         FilterMode::Ignore => {
             builder

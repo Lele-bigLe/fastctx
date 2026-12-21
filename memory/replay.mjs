@@ -24,6 +24,8 @@ const baselineTimes = [];
 const searches = [], oldSearches = [];
 const actual = { readMemory: 0, changedReads: 0, linkedCompared: 0, changedLinks: 0, contextsCompared: 0, changedContexts: 0,
   projectCalls: 0, changedProjects: 0, changedHints: 0, changedSearches: 0,
+  scopedProjects: 0, previousLocal: 0, currentLocal: 0, lostLocal: 0,
+  previousFreshLocal: 0, currentFreshLocal: 0, lostFreshLocal: 0,
   previousHints: 0, currentHints: 0, previousChars: 0, currentChars: 0, changedWarningsLost: 0 };
 function measure(samples, fn) {
   const start = performance.now();
@@ -56,11 +58,12 @@ for (const day of days) {
     const pending = new Map();
     const seen = new Set();
     let matched = false;
-    stats.sessions++;
     const input = createReadStream(path.join(day, name), { encoding: "utf8" });
     for await (const line of createInterface({ input, crlfDelay: Infinity })) {
       if (!line.slice(0, 250).includes('"function_call')) continue;
-      const call = JSON.parse(line).payload;
+      const event = JSON.parse(line);
+      if (process.env.FASTCTX_REPLAY_BEFORE && event.timestamp >= process.env.FASTCTX_REPLAY_BEFORE) break;
+      const call = event.payload;
       const id = call.call_id;
       if (call.type === "function_call_output" && pending.has(id)) {
         const args = pending.get(id);
@@ -103,6 +106,8 @@ for (const day of days) {
         stats.maxHintChars = Math.max(stats.maxHintChars, size);
       }
       if (call.type !== "function_call" || seen.has(id)) continue;
+      if (!["mcp__fastctx", "mcp__memory_manager", "mcp__fastctx_kit"].includes(call.namespace)) continue;
+      if (!seen.size) stats.sessions++;
       seen.add(id);
       if (["mcp__fastctx","mcp__fastctx_kit"].includes(call.namespace) && call.name === "inspect_local_file") {
         pending.set(id, JSON.parse(call.arguments));
@@ -126,7 +131,25 @@ for (const day of days) {
       if (call.name === "project_context") {
         actual.projectCalls++;
         const current = live.project(inputArgs);
-        if (old && current !== old.project(inputArgs)) actual.changedProjects++;
+        if (old) {
+          const prior = old.project(inputArgs);
+          if (current !== prior) actual.changedProjects++;
+          if (project !== "global") {
+            const local = text => text.split("\n").some(line => {
+              const label = line.replace(/^有变化 · /, "");
+              return label.startsWith(project + "::") || label.startsWith(project + " / ");
+            });
+            actual.scopedProjects++;
+            if (local(prior)) actual.previousLocal++;
+            if (local(current)) actual.currentLocal++;
+            else if (local(prior)) actual.lostLocal++;
+            const wasLocal = local(compare.createContext(baseline).project(inputArgs));
+            const nowLocal = local(createContext(core).project(inputArgs));
+            if (wasLocal) actual.previousFreshLocal++;
+            if (nowLocal) actual.currentFreshLocal++;
+            else if (wasLocal) actual.lostFreshLocal++;
+          }
+        }
         continue;
       }
       if (call.name === "memory_search") {

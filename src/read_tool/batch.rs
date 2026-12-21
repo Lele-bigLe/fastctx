@@ -335,16 +335,13 @@ fn progress_after(
     shown: usize,
 ) -> Option<ContinuationEntry> {
     let last = content.first.saturating_add(shown.saturating_sub(1));
-    if last >= content.total_lines {
+    if last >= content.total_lines || entry.limit.is_some_and(|limit| shown >= limit) {
         return None;
     }
     Some(ContinuationEntry {
         path: entry.path.clone(),
         offset: Some(last.saturating_add(1)),
-        limit: entry
-            .limit
-            .and_then(|limit| limit.checked_sub(shown))
-            .filter(|remaining| *remaining > 0),
+        limit: entry.limit.map(|limit| limit - shown),
         encoding: entry.encoding.clone(),
     })
 }

@@ -284,6 +284,7 @@ fn collect_directory_candidates(
     executor: Option<&Arc<GrepGlobExecutor>>,
 ) -> Result<TraversalCollection<PathRecord>, String> {
     let mut builder = WalkBuilder::new(&root.native);
+    let descend = glob.map(|glob| glob.directory_filter(&root.native));
     builder
         .hidden(false)
         .ignore(true)
@@ -291,7 +292,11 @@ fn collect_directory_candidates(
         .git_global(true)
         .git_exclude(true)
         .follow_links(false)
-        .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != ".git");
+        .filter_entry(move |entry| {
+            entry.depth() == 0
+                || (entry.file_name() != ".git"
+                    && descend.as_ref().is_none_or(|filter| filter(entry)))
+        });
     if let Some(types) = type_filter {
         builder.types(types);
     }

@@ -33,6 +33,7 @@ impl GlobPatterns {
 pub(crate) struct PathGlobFilter {
     inclusions: Option<GlobSet>,
     exclusions: Option<GlobSet>,
+    directory_patterns: Option<Vec<Vec<String>>>,
 }
 
 impl PathGlobFilter {
@@ -49,6 +50,7 @@ impl PathGlobFilter {
         let mut exclusions = GlobSetBuilder::new();
         let mut inclusion_count = 0_usize;
         let mut exclusion_count = 0_usize;
+        let mut directory_patterns = Some(Vec::new());
 
         for raw in patterns {
             let (excluded, pattern) = match raw.strip_prefix('!') {
@@ -66,13 +68,52 @@ impl PathGlobFilter {
             } else {
                 inclusions.add(glob);
                 inclusion_count += 1;
+                // Only prune where the number of path components is certain.
+                // In replace, even a single '*' can cross a separator.
+                if pattern.contains("**")
+                    || pattern.contains(['\\', '[', '{'])
+                    || (!literal_separator && pattern.contains(['*', '?']))
+                {
+                    directory_patterns = None;
+                } else if let Some(dirs) = &mut directory_patterns {
+                    dirs.push(pattern.split('/').map(str::to_owned).collect());
+                }
             }
         }
 
         Ok(Self {
             inclusions: build_set(inclusions, inclusion_count)?,
             exclusions: build_set(exclusions, exclusion_count)?,
+            directory_patterns: directory_patterns.filter(|dirs| !dirs.is_empty()),
         })
+    }
+
+    pub(crate) fn directory_filter(
+        &self,
+        root: &Path,
+    ) -> impl Fn(&ignore::DirEntry) -> bool + use<> {
+        let root = root.to_path_buf();
+        let patterns = self.directory_patterns.clone();
+        move |entry| {
+            let Some(patterns) = &patterns else {
+                return true;
+            };
+            if entry.depth() == 0 || !entry.file_type().is_some_and(|ty| ty.is_dir()) {
+                return true;
+            }
+            let Ok(relative) = entry.path().strip_prefix(&root) else {
+                return true;
+            };
+            let directory = crate::paths::display_path(relative);
+            patterns.iter().any(|parts| {
+                let mut pattern = parts.iter();
+                directory.split('/').all(|name| {
+                    pattern
+                        .next()
+                        .is_some_and(|part| part.contains(['*', '?']) || name == part)
+                }) && pattern.next().is_some()
+            })
+        }
     }
 
     pub(crate) fn is_match(&self, path: impl AsRef<Path>) -> bool {

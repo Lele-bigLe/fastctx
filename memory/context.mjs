@@ -108,12 +108,20 @@ export function createContext(core) {
   function render(entries, automatic, budget, scope, counts) {
     const lines = [];
     let skipped = 0;
+    const overview = !automatic && entries.find(e => e.role === "overview" && e.project === scope);
+    let localShown = false;
+    let localSeen = false;
+    let reserve = overview && entries[0] !== overview
+      ? Math.min(200, Math.floor((budget - 40) / 3)) : 0;
     for (const entry of entries) {
+      if (entry === overview) reserve = 0;
       const project = scope ?? entry.project;
       const key = JSON.stringify([automatic, project, entry.name]);
       // A detailed response covers file hints, but a short hint cannot replace a requested lookup.
       const before = seen.get(key) ?? (automatic ? seen.get(JSON.stringify([false, project, entry.name])) : undefined);
-      const limit = automatic ? 155 : Math.min(650, budget - 45);
+      const used = lines.join("\n").length;
+      const limit = automatic ? 155 : Math.min(650, budget - 45 - reserve - (entry === overview ? used : 0));
+      if (limit <= 0) { skipped++; continue; }
       const sameRevision = before?.revision === entry.revision;
       const states = new Map(sameRevision ? before.states : []);
       const changed = entry.sources.some(s => states.has(s.path) && states.get(s.path) !== s.status);
@@ -122,15 +130,17 @@ export function createContext(core) {
       if (sameRevision && !changed && !newWarning && before.limit >= limit) {
         before.states = states;
         counts.omitted++;
+        if (entry.project === scope) localSeen = true;
         continue;
       }
       const prefix = before && (!sameRevision || changed) ? "有变化 · " : "";
       const item = clip(prefix + describe(entry, automatic), limit);
-      if (lines.join("\n").length + item.length + 1 > budget - 36) {
+      if (used + item.length + 1 > budget - 36 - reserve) {
         skipped++;
         continue;
       }
       lines.push(item);
+      if (entry.project === scope) localShown = true;
       if (item.includes(entry.name)) track(entry, project);
       const receipt = { project, revision: entry.revision, states, limit };
       remember(key, receipt);
@@ -140,6 +150,7 @@ export function createContext(core) {
         else seen.delete(fileKey);
       }
     }
+    if (localSeen && !localShown && lines.length) lines.unshift("本项目记忆已展示，以下为补充");
     if (skipped) lines.push("还有 " + skipped + " 项未展示，可再次获取");
     return lines.join("\n");
   }
@@ -175,7 +186,8 @@ export function createContext(core) {
       notes.push(hint);
       remember(key, { project, revision: item.revision });
     }
-    if ((task.trim() || files.length) && !direct.length && !handoffs.length) notes.push("没有可靠的直接匹配");
+    if ((task.trim() || files.length) && !direct.length && !handoffs.length &&
+        !result.entries.some(e => e.role === "overview" && e.reasons.length > 1)) notes.push("没有可靠的直接匹配");
     if (task.trim() && files.length && direct.length === 1 && direct[0].project === project &&
         direct[0].reasons.some(s => s.includes("任务文本未可靠命中"))) {
       notes.push("仅文件命中。若确认查询词是同义词，可用 memory_save 的 addAliases 追加");

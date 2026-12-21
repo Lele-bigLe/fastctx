@@ -1,4 +1,4 @@
-# FastCtx Kit v0.3.3
+# FastCtx Kit v0.3.4
 
 一个 stdio MCP 提供 FastCtx 0.2.6 的文件工具、`project_context` 和十个记忆工具。记忆读写与文件提示共享进程内的记忆库，文件操作由随包的 Rust 引擎处理。无需单独启动 memory-manager。FastCtx 的可选 Bash 工具仍由原设置控制。
 
@@ -6,7 +6,7 @@
 
 Windows 发行目录中，MCP 的 command 填包内 `node.exe` 绝对路径，args 只传包内 `serve.mjs` 的绝对路径，名称建议为 `fastctx_kit`。支持批处理的客户端也可以直接运行 `fastctx-kit.cmd`。默认使用原 memory-manager 的记忆目录，隔离试用时指定环境变量 `MEMORY_MANAGER_DIR` 为独立绝对路径。不要同时注册重复的文件和记忆工具。
 
-在源码目录中用 Windows Node 22 或更高版本离线打包。输入应为可信的 0.2.6 二进制和具有现成依赖的配套 memory-manager 仓库。默认产物在 `dist/fastctx-kit`，也可指定新的输出目录。已有目录不会被覆盖。
+在源码目录中用 Windows Node 22 或更高版本离线打包。请先用 `cargo build --release --locked` 编译本版本源码，使用 `target/release/fastctx.exe` 和具有现成依赖的[配套 memory-manager 仓库](https://github.com/Lele-bigLe/memory-manager/tree/0877840fe9908b8d66286a7181d43479bc32a926)。引擎仍显示 0.2.6，原版二进制不含本次分页、目录遍历和 Windows 写锁优化。默认产物在 `dist/fastctx-kit`，也可指定新的输出目录。已有目录不会被覆盖。
 
 ```text
 node memory/package.mjs <fastctx.exe> <memory-manager目录> [新的输出目录]
@@ -16,6 +16,11 @@ node memory/serve.mjs <fastctx.exe> <memory-manager目录>
 第二条命令用于源码调试。仅此模式允许记忆模块缺失时降级为文件服务。发行包缺少模块时直接报错，以免被误认为完整工具。发行包不含个人记忆、项目源码或会话记录。
 
 ## 使用边界
+
+- 项目摘要优先展示精确名称、本项目来源文件和本项目命中。给总览留出摘要空间后再补充泛化的全局匹配。同一连接已读的本项目条目会去重。
+- 文本批读、单读和十六进制读取在指定行数已返回时显示 Complete。预算不足时按 Partial 的剩余范围续读。简单路径模式会跳过确定不匹配的目录，复杂模式保留原遍历规则。
+- 记忆审计默认完整检查。传 `includeSources:false` 快速检查结构和正文，跳过源码变化和疑似过期待办。`issueCounts` 为各类问题截断前的数量，`pathProjects` 提示使用绝对路径的项目名。未检查的类别不返回计数。
+- 本地统计增加 `p95Ms` 和 `maxMs`。分页只统计带续读提示或下一页参数的响应，部分写入失败计为错误。已记录的历史统计保持原样。
 
 - 维护已有记忆时，已知准确名称且有足够上下文，可直接传 `name` 与局部改动。Kit 在同一连接内保留最近 512 条已展示或成功保存的版本，支持项目摘要、文件提示、检索和当前版本读取。未展示的候选和历史读取不提供版本。重连、刷新或版本淘汰后，缺失时再读。传入的 `expectedRevision` 优先，冲突需读最新内容合并。
 - 不传版本的 `content` 只用于新建。整篇覆盖须显式传版本，不能用截断内容覆盖。恢复、删除和交接继续按各自的授权与版本规则执行。
@@ -41,6 +46,8 @@ node memory/serve.mjs <fastctx.exe> <memory-manager目录>
 - 提示可能含项目内部信息，只在允许读取同一记忆库的客户端启用。仅在本地处理，返回的提示和其他 MCP 结果一样会进入当前模型上下文。
 
 ## 源码测试
+
+回放可用 `FASTCTX_REPLAY_BEFORE` 指定 UTC 时间上界（ISO 8601，含毫秒，结尾 Z），排除本轮排查。`actual` 下的 Local 统计按原会话顺序计算，FreshLocal 对每次查询使用独立连接，均只统计非全局项目的名称展示。
 
 ```text
 node --test memory/context.test.mjs

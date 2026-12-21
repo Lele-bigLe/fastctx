@@ -19,6 +19,7 @@ pub(super) fn read_hex_file(
     budget: TokenBudget,
 ) -> ToolResponse {
     let offset = offset.unwrap_or(1);
+    let explicit_limit = limit;
     let limit = limit.unwrap_or(DEFAULT_HEX_LINE_LIMIT);
     if offset == 0 {
         return ToolResponse::error("Invalid offset value: 0. Expected an integer >= 1.");
@@ -83,9 +84,17 @@ pub(super) fn read_hex_file(
         }
         let shown = rendered.len() as u64;
         let last = offset_line + shown - 1;
-        let terminal = if last < total_lines {
+        let terminal = if last < total_lines && explicit_limit == Some(rendered.len()) {
             format!(
-                "(Partial: {} of {total_lines} shown. Continue with offset={}.)",
+                "(Complete: requested {} of {total_lines} shown.)",
+                line_span(offset_line, last)
+            )
+        } else if last < total_lines {
+            let rest = explicit_limit
+                .map(|n| format!(", limit={}", n - rendered.len()))
+                .unwrap_or_default();
+            format!(
+                "(Partial: {} of {total_lines} shown. Continue with offset={}{rest}.)",
                 line_span(offset_line, last),
                 last + 1
             )

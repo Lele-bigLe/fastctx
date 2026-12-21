@@ -37,9 +37,13 @@ export function record(call, result, { indexMicros = 0, searchMicros = 0 } = {})
     const ms = Math.round(performance.now() - call.start);
     const parts = result?.content || [];
     const chars = parts.reduce((total, part) => total + (part.text?.length || 0), 0);
-    const page = Boolean(/^\(Partial:/m.test(parts.at(-1)?.text?.slice(-4096) || "") ||
+    const text = parts.at(-1)?.text?.trimEnd() || "";
+    const footer = text.slice(text.lastIndexOf("\n") + 1);
+    const partial = footer.startsWith("(Partial:");
+    const page = Boolean((partial && /Continue with |Call job_(output|list) again/.test(footer)) ||
       result?.structuredContent?.nextOffset != null || result?.structuredContent?.reviewQueue?.nextOffset != null);
-    const row = [id, ms, chars, call.linked, call.omitted, Number(page), Number(!result || result.isError || call.failed), indexMicros, searchMicros];
+    const failed = !result || result.isError || call.failed || (call.name === "replace" && partial);
+    const row = [id, ms, chars, call.linked, call.omitted, Number(page), Number(failed), indexMicros, searchMicros];
     const day = new Date().toLocaleDateString("sv-SE");
     if (lastDay !== day) {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -74,13 +78,16 @@ export function report() {
       const item = rows.get(id) || { tool: names[id], calls: 0, ms: 0, chars: 0, hits: 0, omitted: 0, pages: 0, errors: 0, indexBuilds: 0, indexMicros: 0, searches: 0, searchMicros: 0 };
       if (index) { item.indexBuilds++; item.indexMicros += index; }
       if (search) { item.searches++; item.searchMicros += search; }
+      (item.durations ??= []).push(ms);
       item.calls++; item.ms += ms; item.chars += chars; item.hits += hits;
       item.omitted += omitted; item.pages += pages; item.errors += errors;
       rows.set(id, item);
     }
   }
-  return Array.from(rows.values(), ({ ms, indexMicros, searchMicros, ...row }) => ({
+  return Array.from(rows.values(), ({ ms, indexMicros, searchMicros, durations, ...row }) => ({
     ...row, avgMs: Math.round(ms / row.calls),
+    p95Ms: durations.sort((a, b) => a - b)[Math.ceil(row.calls * 0.95) - 1],
+    maxMs: durations.at(-1),
     avgIndexMs: indexMicros / (row.indexBuilds || 1) / 1000,
     avgSearchMs: searchMicros / (row.searches || 1) / 1000,
   }));

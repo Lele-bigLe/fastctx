@@ -231,6 +231,45 @@ impl PrivateAcl {
         Err(directory_io_error("create", path, label, error))
     }
 
+    // Setting an inheritable ACL can walk the entire runtime tree. Check the
+    // same open handle every time, and reapply on any difference or read error.
+    fn already_private(&self, directory: &fs::File) -> bool {
+        use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+        use windows_sys::Win32::Security::{
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl, SE_DACL_PROTECTED,
+        };
+        let mut descriptor = std::ptr::null_mut();
+        let mut actual = std::ptr::null_mut();
+        let mut control = 0;
+        let mut revision = 0;
+        // SAFETY: both DACLs live in OS-provided descriptors until LocalFree.
+        // Compare only a protected ACL of exactly the expected size.
+        unsafe {
+            if GetSecurityInfo(
+                directory.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut actual,
+                std::ptr::null_mut(),
+                &mut descriptor,
+            ) != 0
+            {
+                return false;
+            }
+            let size = (*self.dacl).AclSize as usize;
+            let same = !actual.is_null()
+                && GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0
+                && control & SE_DACL_PROTECTED != 0
+                && (*actual).AclSize as usize == size
+                && std::slice::from_raw_parts(actual.cast::<u8>(), size)
+                    == std::slice::from_raw_parts(self.dacl.cast::<u8>(), size);
+            windows_sys::Win32::Foundation::LocalFree(descriptor);
+            same
+        }
+    }
+
     fn secure_open_directory(
         &self,
         directory: &fs::File,
@@ -242,6 +281,9 @@ impl PrivateAcl {
             DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
         };
 
+        if self.already_private(directory) {
+            return Ok(());
+        }
         let result = unsafe {
             SetSecurityInfo(
                 directory.as_raw_handle(),

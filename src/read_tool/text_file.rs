@@ -285,7 +285,7 @@ impl LineCollector {
                 || (shown > 0 && last < self.total_lines);
             let notes = read_notes(
                 transcoding_note.as_deref(),
-                truncated,
+                truncated.then_some(self.request_end.saturating_sub(last)),
                 self.offset,
                 shown,
                 self.total_lines,
@@ -308,7 +308,7 @@ impl LineCollector {
 
 fn read_notes(
     transcoding_note: Option<&str>,
-    truncated: bool,
+    remaining: Option<usize>,
     offset: usize,
     shown: usize,
     total: usize,
@@ -321,15 +321,22 @@ fn read_notes(
     if shown > 0 {
         let last = offset + shown - 1;
         let span = line_span(offset, last);
-        if truncated {
-            if total_is_known {
-                notes.push(format!(
-                    "(Partial: {span} of {total} shown. Continue with offset={}.)",
-                    last + 1
-                ));
+        if let Some(remaining) = remaining {
+            let of = if total_is_known {
+                format!(" of {total}")
             } else {
+                String::new()
+            };
+            if remaining == 0 {
+                notes.push(format!("(Complete: requested {span}{of} shown.)"));
+            } else {
+                let limit = if last + remaining == UNBOUNDED_LINE_LIMIT {
+                    String::new()
+                } else {
+                    format!(", limit={remaining}")
+                };
                 notes.push(format!(
-                    "(Partial: {span} shown. Continue with offset={}.)",
+                    "(Partial: {span}{of} shown. Continue with offset={}{limit}.)",
                     last + 1
                 ));
             }
