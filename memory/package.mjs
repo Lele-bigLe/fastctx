@@ -5,9 +5,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const source = path.dirname(fileURLToPath(import.meta.url));
-const [binary, manager, output = path.resolve(source, "../dist/fastctx-kit")] = process.argv.slice(2);
-if (process.platform !== "win32" || !binary || !manager || Number(process.versions.node.split(".")[0]) < 22) {
-  throw new Error("Windows Node 22+: node package.mjs <fastctx.exe> <memory-manager directory> [new output directory]");
+const manager = path.join(source, "manager");
+const [binary, output = path.resolve(source, "../dist/fastctx-kit")] = process.argv.slice(2);
+if (process.platform !== "win32" || !binary || !output || process.argv.length > 4 || Number(process.versions.node.split(".")[0]) < 22) {
+  throw new Error("Windows Node 22+: node memory/package.mjs <fastctx.exe> [new output directory]");
 }
 if (execFileSync(binary, ["--version"], { encoding: "utf8", windowsHide: true }).trim() !== "fastctx 0.2.6") {
   throw new Error("Only FastCtx 0.2.6 is supported");

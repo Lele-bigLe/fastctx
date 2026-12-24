@@ -6,14 +6,21 @@
 
 Windows 发行目录中，MCP 的 command 填包内 `node.exe` 绝对路径，args 只传包内 `serve.mjs` 的绝对路径，名称建议为 `fastctx_kit`。支持批处理的客户端也可以直接运行 `fastctx-kit.cmd`。默认使用原 memory-manager 的记忆目录，隔离试用时指定环境变量 `MEMORY_MANAGER_DIR` 为独立绝对路径。不要同时注册重复的文件和记忆工具。
 
-在源码目录中用 Windows Node 22 或更高版本离线打包。请先用 `cargo build --release --locked` 编译本版本源码，使用 `target/release/fastctx.exe` 和具有现成依赖的[配套 memory-manager 仓库](https://github.com/Lele-bigLe/memory-manager/tree/168a66713648b7bfcda611538787ce8aafc08f50)。引擎仍显示 0.2.6，原版二进制不含本次分页、目录遍历和 Windows 写锁优化。默认产物在 `dist/fastctx-kit`，也可指定新的输出目录。已有目录不会被覆盖。
+## 从源码打包
+
+只需检出本仓库。Rust 引擎在 `src/`，Kit 入口在 `memory/serve.mjs`，记忆模块、依赖锁文件和回归用例在 `memory/manager/`。在 Windows 上使用 Node.js 22 或更高版本，从仓库根目录执行以下命令。
 
 ```text
-node memory/package.mjs <fastctx.exe> <memory-manager目录> [新的输出目录]
-node memory/serve.mjs <fastctx.exe> <memory-manager目录>
+npm ci --prefix memory/manager
+cargo build --release --locked
+node memory/package.mjs target/release/fastctx.exe
 ```
 
-第二条命令用于源码调试。仅此模式允许记忆模块缺失时降级为文件服务。发行包缺少模块时直接报错，以免被误认为完整工具。发行包不含个人记忆、项目源码或会话记录。
+引擎仍显示 0.2.6，请使用同一提交编译出的引擎。打包脚本自动读取仓库内的记忆模块，默认输出到 `dist/fastctx-kit`，可在引擎路径后追加新目录。已有目录不会被覆盖。发行包将记忆模块放在包内的 `memory/`，不包含个人记忆或会话记录。
+
+Kit 和记忆模块共用 `memory/manager/package.json` 的版本号。发布时同步锁文件及中英文说明，使用一个 `kit-v<版本>` 标签。
+
+源码调试用 `node memory/serve.mjs <引擎绝对路径>`。仅此模式允许记忆模块缺失时降级为文件服务。发行包缺少模块时直接报错，以免被误认为完整工具。
 
 ## 使用边界
 
@@ -51,12 +58,13 @@ node memory/serve.mjs <fastctx.exe> <memory-manager目录>
 回放可用 `FASTCTX_REPLAY_FROM` 和 `FASTCTX_REPLAY_BEFORE` 指定 UTC 时间范围（ISO 8601，含毫秒，结尾 Z，含起点不含终点）。`actual` 下的 Local 统计按原会话顺序计算，FreshLocal 对每次查询使用独立连接，均只统计非全局项目的名称展示。
 
 ```text
+npm test --prefix memory/manager
 node --test memory/context.test.mjs
 node --test memory/kit.test.mjs
-node --permission --allow-fs-read=* memory/replay.mjs /absolute/memory-manager /absolute/sessions/YYYY/MM/DD [...]
+node --permission --allow-fs-read=* memory/replay.mjs /absolute/sessions/YYYY/MM/DD [...]
 ```
 
-回放用已有会话中的文本结果和检索参数对照当前记忆库。不执行历史命令，不重放保存或替换，不输出文件内容和查询。只在可信本地环境运行。需要比较排序时可设置 `COMPARE_HEAD=1`，将本机可信 memory-manager 仓库中 `git show HEAD:memory-core.js` 的 UTF-8 输出通过标准输入传入，作为旧实现执行。勿将会话数据传入标准输入。
+回放用已有会话中的文本结果和检索参数对照当前记忆库。不执行历史命令，不重放保存或替换，不输出文件内容和查询。只在可信本地环境运行。需要对比工作区和已提交版本的排序时可设置 `COMPARE_HEAD=1`，将本仓库中 `git show HEAD:memory/manager/memory-core.js` 的 UTF-8 输出通过标准输入传入，作为旧实现执行。勿将会话数据传入标准输入。
 
 成品测试可设置 `FASTCTX_KIT_DIR` 指向已打包的 v0.3 目录。回放时设置 `FASTCTX_KIT_BASELINE` 为可信的旧版成品目录（不要同时传 COMPARE_HEAD），即可比较相同记忆库上的文件关联、搜索顺序和上下文。测试磁盘索引复用时，给 `FASTCTX_KIT_INDEX_DIR` 指定独立缓存目录，仅为该目录开放写权限。
 

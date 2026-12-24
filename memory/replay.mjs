@@ -5,11 +5,11 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { createContext } from "./context.mjs";
 
-const [manager, ...days] = process.argv.slice(2);
-if (!manager || !days.length || !process.permission || process.permission.has("fs.write")) {
-  throw new Error("Use Node 22 with --permission --allow-fs-read=* and pass manager path and day directories");
+const days = process.argv.slice(2);
+if (!days.length || !process.permission || process.permission.has("fs.write")) {
+  throw new Error("Use Node 22 with --permission --allow-fs-read=* and pass session day directories");
 }
-const core = await import(pathToFileURL(path.resolve(manager, "memory-core.js")));
+const core = await import("./manager/memory-core.js");
 if (process.permission.has("fs.write", core.MEMORY_DIR)) throw new Error("The memory directory must be read-only");
 const reference = process.env.FASTCTX_KIT_BASELINE;
 const compare = reference ? await import(pathToFileURL(path.resolve(reference, "context.mjs"))) : null;
@@ -45,7 +45,7 @@ const previous = process.env.COMPARE_HEAD ? readFileSync(0, "utf8") : "";
 let baseline = reference ? await import(pathToFileURL(path.resolve(reference, "memory/memory-core.js"))) : null;
 if (previous) {
   const source = previous.replace(/from "\.\/(memory-format|project-changes)\.js"/g, (_, file) =>
-    "from " + JSON.stringify(pathToFileURL(path.resolve(manager, file + ".js")).href));
+    "from " + JSON.stringify(new URL("./manager/" + file + ".js", import.meta.url).href));
   baseline = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 }
 

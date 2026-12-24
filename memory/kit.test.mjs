@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 
 const kit = process.env.FASTCTX_KIT_DIR || fileURLToPath(new URL("../dist/fastctx-kit/", import.meta.url));
+const { version } = JSON.parse(readFileSync(new URL("./manager/package.json", import.meta.url), "utf8"));
 const sdk = join(kit, "memory/node_modules/@modelcontextprotocol/sdk/dist/esm/client");
 const { Client } = await import(pathToFileURL(join(sdk, "index.js")));
 const { StdioClientTransport } = await import(pathToFileURL(join(sdk, "stdio.js")));
@@ -70,7 +71,7 @@ test("单入口跨连接完成文件、记忆、进度、并发冲突和历史�
       env: { MEMORY_MANAGER_DIR: join(dir, "isolated"), FASTCTX_KIT_STATS_DIR: stats, FASTCTX_KIT_INDEX_DIR: indexes }, stderr: "pipe",
     }));
     assert.equal(client.getServerVersion().name, "fastctx-kit");
-    assert.equal(client.getServerVersion().version, "0.3.5");
+    assert.equal(client.getServerVersion().version, version);
     const { tools } = await client.listTools();
     assert.equal(tools.find(tool => tool.name === "inspect_local_file").inputSchema.properties.includeMemory.default, true);
     const names = tools.map(tool => tool.name);
