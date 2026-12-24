@@ -36,7 +36,7 @@ pub struct ReplaceRequest {
     pub case_insensitive: Option<bool>,
     /// `.` also matches newlines (spanning-line matches); `\n` also matches `\r\n`.
     pub dot_all: Option<bool>,
-    /// Refuse to write if the total match count exceeds this guard.
+    /// Block writes above this match count. Dry runs still show the preview with a warning.
     pub max_replacements: Option<usize>,
     /// Preview matches and counts without writing anything.
     pub dry_run: Option<bool>,

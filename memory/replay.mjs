@@ -1,5 +1,5 @@
 // Replay only read requests and recorded file results. Never dispatch historical commands.
-import { createReadStream, readdirSync, readFileSync } from "node:fs";
+import { createReadStream, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
@@ -7,7 +7,10 @@ import { createContext } from "./context.mjs";
 
 const days = process.argv.slice(2);
 if (!days.length || !process.permission || process.permission.has("fs.write")) {
-  throw new Error("Use Node 22 with --permission --allow-fs-read=* and pass session day directories");
+  throw new Error("Usage (Node 22+): node --permission --allow-fs-read=* memory/replay.mjs <session day directory> [...]");
+}
+if (existsSync(path.join(days[0], "memory-core.js"))) {
+  throw new Error("Remove the legacy memory-manager directory argument. replay.mjs loads memory/manager automatically. Pass only session day directories.");
 }
 const core = await import("./manager/memory-core.js");
 if (process.permission.has("fs.write", core.MEMORY_DIR)) throw new Error("The memory directory must be read-only");

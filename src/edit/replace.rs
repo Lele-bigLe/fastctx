@@ -239,20 +239,18 @@ pub(super) fn replace(
         });
     }
 
-    if let Some(maximum) = request.max_replacements
-        && total_matches > maximum
-    {
-        return ToolResponse::error(format!(
-            "Refusing to write: {total_matches} matches exceed max_replacements={maximum}. Raise the cap or narrow the pattern; nothing was written."
-        ));
-    }
-
-    let dry_run = request.dry_run.unwrap_or(false);
+    let exceeded = request.max_replacements.filter(|&max| total_matches > max);
     let fallback_label = request
         .fallback_encoding
         .as_deref()
         .and_then(|value| crate::encoding::canonical_encoding_label(value).ok());
-    if dry_run {
+    if request.dry_run.unwrap_or(false) {
+        let mut notes = fallback_note(&analyzed, fallback_label);
+        if let Some(maximum) = exceeded {
+            notes.push(format!(
+                "(Warning: {total_matches} matches exceed max_replacements={maximum}. Applying this preview would be blocked.)"
+            ));
+        }
         return format_dry_run(
             &analyzed,
             &skipped,
@@ -260,8 +258,13 @@ pub(super) fn replace(
             unreachable,
             total_matches,
             budget,
-            fallback_label,
+            &notes,
         );
+    }
+    if let Some(maximum) = exceeded {
+        return ToolResponse::error(format!(
+            "Refusing to write: {total_matches} matches exceed max_replacements={maximum}. Raise the cap or narrow the pattern; nothing was written."
+        ));
     }
 
     let mut successes = Vec::new();
@@ -783,7 +786,7 @@ fn format_dry_run(
     unreachable: Unreachable<'_>,
     total_matches: usize,
     budget: usize,
-    fallback_label: Option<&str>,
+    notes: &[String],
 ) -> ToolResponse {
     let mut groups = analyzed
         .iter()
@@ -816,7 +819,7 @@ fn format_dry_run(
     render_report(
         &groups,
         &terminal,
-        &fallback_note(analyzed, fallback_label),
+        notes,
         budget,
         analyzed.iter().any(|file| file.previews_truncated),
     )

@@ -1,6 +1,6 @@
 {
   "name": "memory-manager-mcp",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "private": true,
   "description": "FastCtx Kit 的项目记忆与会话交接模块",
   "type": "module",

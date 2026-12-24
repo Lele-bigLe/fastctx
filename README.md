@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-> [FastCtx Kit v0.3.5](./memory/README.md) combines file tools, project memory and session handoffs in one MCP server. This branch includes both the modified v0.2.6 engine and the [memory module](./memory/manager/README.md). The upstream installation steps below install the standalone engine.
+> [FastCtx Kit v0.3.6](./memory/README.md) combines file tools, project memory and session handoffs in one MCP server. This branch includes both the modified v0.2.6 engine and the [memory module](./memory/manager/README.md). The upstream installation steps below install the standalone engine.
 
 ### Fast, context-efficient repository tools for AI agents.
 
@@ -262,6 +262,8 @@ V:/repo/src/edit/locks.rs
 
 Files with uncertain encodings appear in a skip report with their path, reason, and resolution parameters. Use `encoding` for a single file and `fallback_encoding` for a directory search.
 
+Directory encoding notes cover only files shown on the current page. In `summary` mode they cover all matching files.
+
 If a file changes during a directory search, `grep` reports that file as skipped and continues; a changing single-file target returns an error so partial matches never masquerade as complete results.
 
 A directory the walk cannot enter — denied permissions, a locked file, a symlink loop — never discards the results found around it. `grep`, `glob`, and `replace` return what they reached, list each unreachable path with its cause, and count them in the terminal note. An unreadable search root is still an error, because a walk that reached nothing cannot report that it found nothing.
@@ -320,7 +322,7 @@ Main parameters:
 (Complete: dry run — 12 matches in 3 files; nothing written.)
 ```
 
-`replace` freezes the candidate set and counts every match before the first write. Use `dry_run` for preview and `max_replacements` to cap the change scope.
+`replace` freezes the candidate set and counts every match before the first write. Above `max_replacements`, a dry run still returns the preview with a warning. Applying the same request is blocked before any file changes.
 
 Each file is checked again before commit. Writes use atomic replacement in the same directory and preserve the original encoding, BOM, line endings, trailing newline, Unix mode, and untouched bytes. Concurrent changes move the affected file into the failure report while the remaining files continue.
 

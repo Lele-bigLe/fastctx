@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 const source = path.dirname(fileURLToPath(import.meta.url));
 const manager = path.join(source, "manager");
 const [binary, output = path.resolve(source, "../dist/fastctx-kit")] = process.argv.slice(2);
-if (process.platform !== "win32" || !binary || !output || process.argv.length > 4 || Number(process.versions.node.split(".")[0]) < 22) {
+if (Number(process.versions.node.split(".")[0]) < 22) {
+  throw new Error(`Found Node ${process.version}. Use Node 22+ via memory/kit-node.cmd (see memory/README.md).`);
+}
+if (process.platform !== "win32" || !binary || !output || process.argv.length > 4) {
   throw new Error("Windows Node 22+: node memory/package.mjs <fastctx.exe> [new output directory]");
 }
 if (execFileSync(binary, ["--version"], { encoding: "utf8", windowsHide: true }).trim() !== "fastctx 0.2.6") {
@@ -31,7 +34,9 @@ function collect(folder) {
         break;
       }
       if (!base) {
-        if (!pkg.optionalDependencies?.[name] && !pkg.peerDependenciesMeta?.[name]?.optional) throw new Error("Missing " + name);
+        if (!pkg.optionalDependencies?.[name] && !pkg.peerDependenciesMeta?.[name]?.optional) {
+          throw new Error(`Missing ${name}. Run npm ci --prefix memory/manager from the repository root.`);
+        }
         break;
       }
       base = base.split("node_modules" + path.sep).slice(0, -1).join("node_modules" + path.sep).replace(/[\\/]$/, "");

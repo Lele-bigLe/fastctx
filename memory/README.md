@@ -1,4 +1,4 @@
-# FastCtx Kit v0.3.5
+# FastCtx Kit v0.3.6
 
 一个 stdio MCP 提供 FastCtx 0.2.6 的文件工具、`project_context` 和十个记忆工具。记忆读写与文件提示共享进程内的记忆库，文件操作由随包的 Rust 引擎处理。无需单独启动 memory-manager。FastCtx 的可选 Bash 工具仍由原设置控制。
 
@@ -8,25 +8,35 @@ Windows 发行目录中，MCP 的 command 填包内 `node.exe` 绝对路径，ar
 
 ## 从源码打包
 
-只需检出本仓库。Rust 引擎在 `src/`，Kit 入口在 `memory/serve.mjs`，记忆模块、依赖锁文件和回归用例在 `memory/manager/`。在 Windows 上使用 Node.js 22 或更高版本，从仓库根目录执行以下命令。
+只需检出本仓库。Rust 引擎在 `src/`，Kit 入口在 `memory/serve.mjs`，记忆模块、依赖锁文件和回归用例在 `memory/manager/`。
 
-```text
+Windows 下的 `memory/kit-node.cmd` 优先使用本仓库指定的 Node，未指定时使用 PATH 中的 Node 22 或更高版本。要复用已安装的 Kit，在仓库根目录执行一次以下命令，把示例路径改为实际路径。更换安装目录时同步更新。此设置仅保存在本地 Git 配置中。
+
+```powershell
+git config --local fastctx.kitNode "C:/Tools/FastCtx Kit/node.exe"
+```
+
+准备依赖、编译和打包时，在仓库根目录执行以下命令。安装依赖需要本机 npm，Kit 自带的 Node 可用于后续打包和回放。
+
+```powershell
 npm ci --prefix memory/manager
 cargo build --release --locked
-node memory/package.mjs target/release/fastctx.exe
+.\memory\kit-node.cmd memory/package.mjs target/release/fastctx.exe
 ```
 
 引擎仍显示 0.2.6，请使用同一提交编译出的引擎。打包脚本自动读取仓库内的记忆模块，默认输出到 `dist/fastctx-kit`，可在引擎路径后追加新目录。已有目录不会被覆盖。发行包将记忆模块放在包内的 `memory/`，不包含个人记忆或会话记录。
 
 Kit 和记忆模块共用 `memory/manager/package.json` 的版本号。发布时同步锁文件及中英文说明，使用一个 `kit-v<版本>` 标签。
 
-源码调试用 `node memory/serve.mjs <引擎绝对路径>`。仅此模式允许记忆模块缺失时降级为文件服务。发行包缺少模块时直接报错，以免被误认为完整工具。
+源码调试用 `.\memory\kit-node.cmd memory/serve.mjs <引擎绝对路径>`。仅此模式允许记忆模块缺失时降级为文件服务。发行包缺少模块时直接报错，以免被误认为完整工具。
 
 ## 使用边界
 
 - 项目摘要优先展示精确名称、本项目来源文件和本项目命中。给总览留出摘要空间后再补充泛化的全局匹配。同一连接已读的本项目条目会去重。
 - 文本读取会尝试完整显示长行。只有输出含 `Continue with` 时才按剩余范围续读。长行截断会标注 `long lines truncated`，可用 grep 定位省略的内容。跳过文件或无法进入路径时，搜索结果会标注覆盖不完整。
 - glob、grep 和批量替换可按固定路径前缀缩小遍历范围，明确排除的整棵子树（如 `!**/node_modules/**`）可直接跳过。没有固定前缀的递归搜索仍需遍历所有未排除的目录。
+- 目录 grep 的编码提示以当前页展示的文件为准，`summary` 统计全部命中文件。跳过文件的提示仍反映扫描范围。
+- 替换命中数超过 `max_replacements` 时，`dry_run:true` 仍可查看预览和超限警告，实际写入会被拒绝。
 - 记忆审计默认完整检查。传 `includeSources:false` 快速检查结构和正文，跳过源码变化和疑似过期待办。`issueCounts` 为各类问题截断前的数量，`pathProjects` 提示使用绝对路径的项目名。未检查的类别不返回计数。
 - 本地统计含 `p95Ms` 和 `maxMs`。分页只统计带续读提示或下一页参数的响应，部分写入失败计为错误。覆盖不完整和长行截断另计入 `incompleteCoverage` 与 `clippedReads`。历史统计保持原样。
 
@@ -57,12 +67,14 @@ Kit 和记忆模块共用 `memory/manager/package.json` 的版本号。发布时
 
 回放可用 `FASTCTX_REPLAY_FROM` 和 `FASTCTX_REPLAY_BEFORE` 指定 UTC 时间范围（ISO 8601，含毫秒，结尾 Z，含起点不含终点）。`actual` 下的 Local 统计按原会话顺序计算，FreshLocal 对每次查询使用独立连接，均只统计非全局项目的名称展示。
 
-```text
-npm test --prefix memory/manager
-node --test memory/context.test.mjs
-node --test memory/kit.test.mjs
-node --permission --allow-fs-read=* memory/replay.mjs /absolute/sessions/YYYY/MM/DD [...]
+```powershell
+.\memory\kit-node.cmd --test memory/manager/test/*.test.js
+.\memory\kit-node.cmd --test memory/context.test.mjs
+.\memory\kit-node.cmd --test memory/kit.test.mjs
+.\memory\kit-node.cmd --permission --allow-fs-read=* memory/replay.mjs /absolute/sessions/YYYY/MM/DD [...]
 ```
+
+回放只传一个或多个会话日目录。旧命令如果在首位传入了包含 `memory-core.js` 的记忆模块目录，请移除该参数。
 
 回放用已有会话中的文本结果和检索参数对照当前记忆库。不执行历史命令，不重放保存或替换，不输出文件内容和查询。只在可信本地环境运行。需要对比工作区和已提交版本的排序时可设置 `COMPARE_HEAD=1`，将本仓库中 `git show HEAD:memory/manager/memory-core.js` 的 UTF-8 输出通过标准输入传入，作为旧实现执行。勿将会话数据传入标准输入。
 

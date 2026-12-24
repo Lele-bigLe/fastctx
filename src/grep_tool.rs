@@ -34,7 +34,7 @@ use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::SearcherBuilder;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -210,8 +210,7 @@ struct PageFormat<'a> {
     scan_complete: bool,
     total_entries_seen: usize,
     skipped_files: &'a SkippedFiles,
-    transcoding_notes: &'a BTreeSet<String>,
-    fallback_usage: &'a FallbackUsage,
+    encodings: &'a EncodingNotes,
     single_file_target: bool,
     operation: Option<&'a OperationCtx>,
 }
@@ -268,22 +267,37 @@ struct SkippedFile {
 }
 
 #[derive(Default)]
-struct FallbackUsage {
-    count: usize,
-    encoding: Option<&'static str>,
+struct EncodingNotes {
+    // Minimum visible entry count for each note. Zero denotes an unpaged search.
+    first_shown: BTreeMap<Arc<str>, usize>,
+    fallback: Option<&'static str>,
+    fallback_total: usize,
+    fallback_starts: Vec<usize>,
 }
 
-impl FallbackUsage {
-    fn record(&mut self, encoding: &'static str) {
-        self.count = self.count.saturating_add(1);
-        self.encoding = Some(encoding);
+impl EncodingNotes {
+    fn record(&mut self, first: usize, note: Option<String>, used_fallback: bool) {
+        if let Some(note) = note {
+            self.first_shown.entry(note.into()).or_insert(first);
+        }
+        if used_fallback {
+            if first == 0 {
+                self.fallback_total += 1;
+            } else {
+                self.fallback_starts.push(first);
+            }
+        }
     }
 
-    fn note(&self) -> Option<String> {
-        let encoding = self.encoding?;
+    fn fallback_note(&self, shown: usize) -> Option<String> {
+        let encoding = self.fallback?;
+        let count = self.fallback_total + self.fallback_starts.partition_point(|&n| n <= shown);
+        if count == 0 {
+            return None;
+        }
         Some(format!(
             "(Note: {} decoded using fallback encoding {encoding}.)",
-            counted(self.count, "file", "files")
+            counted(count, "file", "files")
         ))
     }
 }
@@ -467,12 +481,14 @@ fn grep_files_with_budget_source_and_execution_unadapted(
     } else {
         (0, 0)
     };
+    let mut encodings = EncodingNotes {
+        fallback: fallback_encoding_label,
+        ..EncodingNotes::default()
+    };
     if mode == OutputMode::Summary {
         let mut occurrence_total = 0_usize;
         let mut file_total = 0_usize;
         let mut skipped_files = SkippedFiles::from_traversal(&traversal_skips);
-        let mut transcoding_notes = BTreeSet::new();
-        let mut fallback_usage = FallbackUsage::default();
         let plan = GrepSearchPlan::Count;
         let mut failure: Option<ToolResponse> = None;
         let worker_matcher = Arc::clone(&matcher);
@@ -519,13 +535,8 @@ fn grep_files_with_budget_source_and_execution_unadapted(
                     skipped_files.record(candidate.display.as_ref(), &skip);
                     return ControlFlow::Continue(());
                 }
-                if let Some(note) = outcome.transcoding_note {
-                    transcoding_notes.insert(note);
-                }
-                if outcome.used_fallback
-                    && let Some(encoding) = fallback_encoding_label
-                {
-                    fallback_usage.record(encoding);
+                if single_file_target || outcome.result.is_some() {
+                    encodings.record(0, outcome.transcoding_note, outcome.used_fallback);
                 }
                 if let Some(result) = outcome.result {
                     file_total = file_total.saturating_add(1);
@@ -548,8 +559,7 @@ fn grep_files_with_budget_source_and_execution_unadapted(
             scan_complete: true,
             total_entries_seen: 0,
             skipped_files: &skipped_files,
-            transcoding_notes: &transcoding_notes,
-            fallback_usage: &fallback_usage,
+            encodings: &encodings,
             single_file_target: false,
             operation: Some(&operation),
         };
@@ -570,8 +580,6 @@ fn grep_files_with_budget_source_and_execution_unadapted(
     let mut total_entries_seen = 0_usize;
     let mut scan_complete = true;
     let mut skipped_files = SkippedFiles::from_traversal(&traversal_skips);
-    let mut transcoding_notes = BTreeSet::new();
-    let mut fallback_usage = FallbackUsage::default();
     // Every candidate is searched with identical options so files can run in
     // parallel. Content mode over-captures (no skip, worst-case cap of
     // offset + probe); the ordered reduce below trims each file back to
@@ -684,14 +692,7 @@ fn grep_files_with_budget_source_and_execution_unadapted(
                 skipped_files.record(candidate.display.as_ref(), &skip);
                 return ControlFlow::Continue(());
             }
-            if let Some(note) = outcome.transcoding_note {
-                transcoding_notes.insert(note);
-            }
-            if outcome.used_fallback
-                && let Some(encoding) = fallback_encoding_label
-            {
-                fallback_usage.record(encoding);
-            }
+            let previous = collected_entries;
             if mode == OutputMode::Content {
                 if exact_form {
                     // The retried search already applied the live window, so
@@ -720,17 +721,24 @@ fn grep_files_with_budget_source_and_execution_unadapted(
                         results.push(result);
                     }
                 }
-            } else {
-                let Some(result) = outcome.result else {
-                    return ControlFlow::Continue(());
-                };
+            } else if let Some(result) = outcome.result {
                 total_entries_seen = total_entries_seen.saturating_add(1);
                 if skip_remaining > 0 {
                     skip_remaining -= 1;
-                    return ControlFlow::Continue(());
+                } else {
+                    collected_entries = collected_entries.saturating_add(1);
+                    results.push(result);
                 }
-                collected_entries = collected_entries.saturating_add(1);
-                results.push(result);
+            }
+            if single_file_target {
+                // Explicit decoding warnings also matter when the file has no matches.
+                encodings.record(0, outcome.transcoding_note, false);
+            } else if collected_entries > previous {
+                encodings.record(
+                    previous + 1,
+                    outcome.transcoding_note,
+                    outcome.used_fallback,
+                );
             }
             if collected_entries >= probe_entry_limit {
                 scan_complete = false;
@@ -753,8 +761,7 @@ fn grep_files_with_budget_source_and_execution_unadapted(
         scan_complete,
         total_entries_seen,
         skipped_files: &skipped_files,
-        transcoding_notes: &transcoding_notes,
-        fallback_usage: &fallback_usage,
+        encodings: &encodings,
         single_file_target,
         operation: Some(&operation),
     };
@@ -1149,29 +1156,22 @@ impl PageFormat<'_> {
 
 struct GrepNoteUnits {
     fixed: Vec<Arc<str>>,
-    details: Vec<Arc<str>>,
     fallback: Option<Arc<str>>,
     tally: SkipTally,
 }
 
 impl GrepNoteUnits {
-    fn new(page: &PageFormat<'_>) -> Self {
+    fn new(page: &PageFormat<'_>, shown: usize) -> Self {
         let fixed = page
-            .transcoding_notes
+            .encodings
+            .first_shown
             .iter()
-            .map(|line| Arc::<str>::from(line.as_str()))
+            .filter(|&(_, &first)| first <= shown)
+            .map(|(line, _)| Arc::clone(line))
             .collect();
-        let details = page
-            .skipped_files
-            .entries
-            .iter()
-            .map(|entry| Arc::<str>::from(detail_line(&entry.path, &entry.reason)))
-            .collect();
-        let fallback = page.fallback_usage.note().map(Arc::<str>::from);
         Self {
             fixed,
-            details,
-            fallback,
+            fallback: page.encodings.fallback_note(shown).map(Arc::<str>::from),
             tally: page.skipped_files.tally(),
         }
     }
@@ -1185,15 +1185,15 @@ impl GrepNoteUnits {
         tail
     }
 
-    fn final_notes(&self, shown_skips: usize, terminal: Arc<str>) -> Vec<Arc<str>> {
+    fn final_notes(&self, details: &[Arc<str>], terminal: Arc<str>) -> Vec<Arc<str>> {
         let mut notes = Vec::with_capacity(
             self.fixed
                 .len()
-                .saturating_add(shown_skips)
+                .saturating_add(details.len())
                 .saturating_add(2),
         );
         notes.extend(self.fixed.iter().cloned());
-        notes.extend(self.details[..shown_skips].iter().cloned());
+        notes.extend_from_slice(details);
         if let Some(fallback) = &self.fallback {
             notes.push(Arc::clone(fallback));
         }
@@ -1203,7 +1203,7 @@ impl GrepNoteUnits {
 
     fn baseline_notes(&self, terminal: &str) -> Result<Vec<Arc<str>>, RenderPlanError> {
         let terminal = Arc::<str>::from(terminal_with_skips(terminal, &self.tally, 0)?);
-        Ok(self.final_notes(0, terminal))
+        Ok(self.final_notes(&[], terminal))
     }
 }
 
@@ -1236,21 +1236,21 @@ fn select_body_prefix(
     graph: &mut LineRenderGraph,
     maximum: usize,
     page: &PageFormat<'_>,
-    notes: &GrepNoteUnits,
     mut terminal: impl FnMut(usize) -> String,
 ) -> Result<Option<(usize, String)>, RenderPlanError> {
     if maximum == 0 {
         return Ok(None);
     }
     let maximum_terminal = terminal(maximum);
-    let maximum_notes = notes.baseline_notes(&maximum_terminal)?;
+    let maximum_notes = GrepNoteUnits::new(page, maximum).baseline_notes(&maximum_terminal)?;
     if graph.probe_notes(maximum, &maximum_notes, page.work())? <= page.budget {
         return Ok(Some((maximum, maximum_terminal)));
     }
 
     replay_compat_binary_probes(1, maximum - 1, None, |middle| {
         let candidate_terminal = terminal(middle);
-        let candidate_notes = notes.baseline_notes(&candidate_terminal)?;
+        let candidate_notes =
+            GrepNoteUnits::new(page, middle).baseline_notes(&candidate_terminal)?;
         if graph.probe_notes(middle, &candidate_notes, page.work())? <= page.budget {
             Ok(Some((middle, candidate_terminal)))
         } else {
@@ -1263,7 +1263,6 @@ fn finish_selected_grep_body(
     graph: &mut LineRenderGraph,
     selected: Result<Option<(usize, String)>, RenderPlanError>,
     page: &PageFormat<'_>,
-    notes: &GrepNoteUnits,
 ) -> ToolResponse {
     let Some((shown, terminal)) = (match selected {
         Ok(selected) => selected,
@@ -1271,7 +1270,7 @@ fn finish_selected_grep_body(
     }) else {
         return budget_too_small(page.budget, page.budget_variable);
     };
-    match finish_grep_graph(graph, shown, page, notes, &terminal) {
+    match finish_grep_graph(graph, shown, page, &terminal) {
         Ok(Some(text)) => ToolResponse::text(text),
         Ok(None) => budget_too_small(page.budget, page.budget_variable),
         Err(error) => grep_render_failure(error),
@@ -1282,11 +1281,11 @@ fn finish_grep_graph(
     graph: &mut LineRenderGraph,
     shown: usize,
     page: &PageFormat<'_>,
-    notes: &GrepNoteUnits,
     terminal: &str,
 ) -> Result<Option<String>, RenderPlanError> {
     let body_checkpoint = graph.checkpoint(shown)?;
-    let Some(selected) = select_grep_notes(&body_checkpoint, shown > 0, page, notes, terminal)?
+    let notes = GrepNoteUnits::new(page, shown);
+    let Some(selected) = select_grep_notes(&body_checkpoint, shown > 0, page, &notes, terminal)?
     else {
         return Ok(None);
     };
@@ -1334,14 +1333,20 @@ fn select_grep_notes(
     notes: &GrepNoteUnits,
     terminal: &str,
 ) -> Result<Option<SelectedGrepNotes>, RenderPlanError> {
+    let skipped = page
+        .skipped_files
+        .entries
+        .iter()
+        .map(|entry| Arc::<str>::from(detail_line(&entry.path, &entry.reason)))
+        .collect::<Vec<_>>();
     let mut details = DetailRenderGraph::new(
         body_checkpoint,
         prefix_has_body,
         &notes.fixed,
-        &notes.details,
+        &skipped,
         page.work(),
     )?;
-    let total_skipped = notes.details.len();
+    let total_skipped = skipped.len();
 
     let full_terminal =
         Arc::<str>::from(terminal_with_skips(terminal, &notes.tally, total_skipped)?);
@@ -1383,7 +1388,7 @@ fn select_grep_notes(
     };
 
     Ok(Some(SelectedGrepNotes {
-        notes: notes.final_notes(shown_skips, selected_terminal),
+        notes: notes.final_notes(&skipped[..shown_skips], selected_terminal),
         tokens: selected_tokens,
     }))
 }
@@ -1410,8 +1415,7 @@ fn format_files_mode(results: &[FileResult], page: &PageFormat<'_>) -> ToolRespo
         Ok(graph) => graph,
         Err(error) => return grep_render_failure(error),
     };
-    let notes = GrepNoteUnits::new(page);
-    let selected = select_body_prefix(&mut graph, initial, page, &notes, |shown| {
+    let selected = select_body_prefix(&mut graph, initial, page, |shown| {
         let has_more = shown < results.len() || !page.scan_complete;
         paged_terminal(
             "file",
@@ -1422,7 +1426,7 @@ fn format_files_mode(results: &[FileResult], page: &PageFormat<'_>) -> ToolRespo
             page.total_entries_seen,
         )
     });
-    finish_selected_grep_body(&mut graph, selected, page, &notes)
+    finish_selected_grep_body(&mut graph, selected, page)
 }
 
 fn format_count_mode(results: &[FileResult], page: &PageFormat<'_>) -> ToolResponse {
@@ -1451,8 +1455,7 @@ fn format_count_mode(results: &[FileResult], page: &PageFormat<'_>) -> ToolRespo
         Ok(graph) => graph,
         Err(error) => return grep_render_failure(error),
     };
-    let notes = GrepNoteUnits::new(page);
-    let selected = select_body_prefix(&mut graph, initial, page, &notes, |shown| {
+    let selected = select_body_prefix(&mut graph, initial, page, |shown| {
         let has_more = shown < results.len() || !page.scan_complete;
         count_terminal(
             page.offset,
@@ -1462,7 +1465,7 @@ fn format_count_mode(results: &[FileResult], page: &PageFormat<'_>) -> ToolRespo
             page.total_entries_seen,
         )
     });
-    finish_selected_grep_body(&mut graph, selected, page, &notes)
+    finish_selected_grep_body(&mut graph, selected, page)
 }
 
 fn format_content_mode(
@@ -1487,7 +1490,6 @@ fn format_content_mode(
     } else {
         page.head_limit.min(entries.len())
     };
-    let notes = GrepNoteUnits::new(page);
     let mut render_cache = ContentRenderCache::new();
     let render_page = |shown: usize| {
         let has_more = shown < entries.len() || !page.scan_complete;
@@ -1504,7 +1506,7 @@ fn format_content_mode(
             &entries[..shown],
             request,
             page,
-            &notes,
+            &GrepNoteUnits::new(page, shown),
             &mut render_cache,
             terminal,
         )
@@ -1515,7 +1517,7 @@ fn format_content_mode(
                 &mut render_cache.token_graph,
                 &candidate.view,
                 page,
-                &notes,
+                &GrepNoteUnits::new(page, candidate.shown),
                 &candidate.terminal,
             ) {
                 Ok(Some(text)) => ToolResponse::text(text),
@@ -1530,6 +1532,7 @@ fn format_content_mode(
 }
 
 struct ContentBodyCandidate {
+    shown: usize,
     view: LineRenderView,
     terminal: String,
 }
@@ -1588,6 +1591,7 @@ fn render_content_page_with_degradation(
             .token_graph
             .probe_notes(&view, &baseline_notes, page.work())?;
         Ok((tokens <= page.budget).then_some(ContentBodyCandidate {
+            shown: selected.len(),
             view,
             terminal: terminal.clone(),
         }))
@@ -2334,8 +2338,7 @@ fn terminal_only_response(terminal: String, page: &PageFormat<'_>) -> ToolRespon
         Ok(graph) => graph,
         Err(error) => return grep_render_failure(error),
     };
-    let notes = GrepNoteUnits::new(page);
-    match finish_grep_graph(&mut graph, 0, page, &notes, &terminal) {
+    match finish_grep_graph(&mut graph, 0, page, &terminal) {
         Ok(Some(text)) => ToolResponse::text(text),
         Ok(None) => budget_too_small(page.budget, page.budget_variable),
         Err(error) => grep_render_failure(error),

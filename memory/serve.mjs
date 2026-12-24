@@ -119,7 +119,7 @@ const descriptions = {
   inspect_local_file: "按绝对路径读源码并获取关联记忆，多个文本用 files 批读。禁用记忆时传 includeMemory:false。仅按 Continue with 续读，长行截断可用 grep 定位。",
   grep: "在文件或目录中按内容搜索。大目录优先限定路径或 glob 前缀。跳过文件时结果不完整，按 Continue with 续页。",
   glob: "按路径模式查找文件。大目录优先给固定前缀，可用 !**/node_modules/** 排除子树。按 Continue with 续页。",
-  replace: "机械批量替换。dry_run 预览，max_replacements 限制次数。保留编码和换行，检查并发修改。",
+  replace: "机械批量替换。超过 max_replacements 时，dry_run 仍预览并警告，实际写入会被拒绝。保留编码和换行，检查并发修改。",
   memory_context: "需要详细正文、关联或源码变化清单时使用。默认扫描已登记项目，快速查询可传 includeChanges:false。只查待核对项用 view:changes。",
   memory_search: "查重时用 queries 一次传入多组名称、别名或标识符，可同时传 files。单个词用 query。结果按实体去重，limit 限制总数。已有足够上下文时直接局部保存。",
   memory_save: "已召回且内容足够时，用准确 name 和差量直接保存。同连接局部更新可省略 expectedRevision，自动复用已展示或已保存的版本。冲突先读最新内容合并。新建传 content、keywords、type、project，全部来源核对且有根目录时同传 refreshSources:true。已有实体整篇覆盖必须显式传版本。",
