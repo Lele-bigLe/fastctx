@@ -30,7 +30,7 @@ function pruneStats(day) {
   } catch { /* Retention must not disable recording. */ }
 }
 
-export function record(call, result, { indexMicros = 0, searchMicros = 0 } = {}) {
+export function record(call, result, { indexMicros = 0, searchMicros = 0, loadMicros = 0, initMicros = 0, handshakeMicros = 0 } = {}) {
   const id = names.indexOf(call.name);
   if (disabled || id < 0) return;
   try {
@@ -43,7 +43,10 @@ export function record(call, result, { indexMicros = 0, searchMicros = 0 } = {})
     const page = Boolean((partial && /Continue with |Call job_(output|list) again/.test(footer)) ||
       result?.structuredContent?.nextOffset != null || result?.structuredContent?.reviewQueue?.nextOffset != null);
     const failed = !result || result.isError || call.failed || (call.name === "replace" && partial);
-    const row = [id, ms, chars, call.linked, call.omitted, Number(page), Number(failed), indexMicros, searchMicros];
+    const gaps = partial && /files? skipped|paths? unreachable/.test(footer);
+    const clipped = partial && footer.includes("long lines truncated");
+    const row = [id, ms, chars, call.linked, call.omitted, Number(page), Number(failed), indexMicros, searchMicros,
+      loadMicros, initMicros, handshakeMicros, Number(gaps), Number(clipped)];
     const day = new Date().toLocaleDateString("sv-SE");
     if (lastDay !== day) {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -71,13 +74,24 @@ export function report() {
       if (error.code === "ENOENT") continue; // Another process just pruned the file.
       throw error;
     }
-    for (const line of content.split("\n")) {
-      if (!/^\d+(?:\t\d+){6}(?:\t\d+\t\d+)?$/.test(line)) continue;
-      const [id, ms, chars, hits, omitted, pages, errors, index = 0, search = 0] = line.split("\t").map(Number);
+    for (const line of content.split(/\r?\n/)) {
+      const fields = line.split("\t");
+      if (![7, 9, 14].includes(fields.length) || !fields.every(value => /^\d+$/.test(value))) continue;
+      const [id, ms, chars, hits, omitted, pages, errors, index = 0, search = 0,
+        load = 0, init = 0, handshake = 0, gaps = 0, clipped = 0] = fields.map(Number);
       if (!names[id]) continue;
       const item = rows.get(id) || { tool: names[id], calls: 0, ms: 0, chars: 0, hits: 0, omitted: 0, pages: 0, errors: 0, indexBuilds: 0, indexMicros: 0, searches: 0, searchMicros: 0 };
       if (index) { item.indexBuilds++; item.indexMicros += index; }
       if (search) { item.searches++; item.searchMicros += search; }
+      item.incompleteCoverage = (item.incompleteCoverage || 0) + gaps;
+      item.clippedReads = (item.clippedReads || 0) + clipped;
+      for (const [key, us] of [["Load", load], ["Init", init], ["Handshake", handshake]]) {
+        if (!us) continue;
+        const count = key.toLowerCase() + "Samples";
+        item[count] = (item[count] || 0) + 1;
+        const field = "avg" + key + "Ms";
+        item[field] = (item[field] || 0) + (us / 1000 - (item[field] || 0)) / item[count];
+      }
       (item.durations ??= []).push(ms);
       item.calls++; item.ms += ms; item.chars += chars; item.hits += hits;
       item.omitted += omitted; item.pages += pages; item.errors += errors;

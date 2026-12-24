@@ -33,7 +33,8 @@ impl GlobPatterns {
 pub(crate) struct PathGlobFilter {
     inclusions: Option<GlobSet>,
     exclusions: Option<GlobSet>,
-    directory_patterns: Option<Vec<Vec<String>>>,
+    directory_patterns: Vec<Vec<String>>,
+    excluded_trees: Option<GlobSet>,
 }
 
 impl PathGlobFilter {
@@ -50,7 +51,9 @@ impl PathGlobFilter {
         let mut exclusions = GlobSetBuilder::new();
         let mut inclusion_count = 0_usize;
         let mut exclusion_count = 0_usize;
-        let mut directory_patterns = Some(Vec::new());
+        let mut directory_patterns = Vec::new();
+        let mut excluded_trees = GlobSetBuilder::new();
+        let mut tree_count = 0;
 
         for raw in patterns {
             let (excluded, pattern) = match raw.strip_prefix('!') {
@@ -65,26 +68,45 @@ impl PathGlobFilter {
             if excluded {
                 exclusions.add(glob);
                 exclusion_count += 1;
+                // Only a complete subtree exclusion can veto a directory.
+                if let Some(tree) = pattern.strip_suffix("/**")
+                    && !tree.is_empty()
+                    && !tree.contains(['\\', '[', '{'])
+                    && !tree.ends_with("/**")
+                    && tree != "**"
+                {
+                    excluded_trees.add(
+                        GlobBuilder::new(tree)
+                            .literal_separator(literal_separator)
+                            .build()
+                            .map_err(|error| error.to_string())?,
+                    );
+                    tree_count += 1;
+                }
             } else {
                 inclusions.add(glob);
                 inclusion_count += 1;
-                // Only prune where the number of path components is certain.
-                // In replace, even a single '*' can cross a separator.
-                if pattern.contains("**")
-                    || pattern.contains(['\\', '[', '{'])
-                    || (!literal_separator && pattern.contains(['*', '?']))
-                {
-                    directory_patterns = None;
-                } else if let Some(dirs) = &mut directory_patterns {
-                    dirs.push(pattern.split('/').map(str::to_owned).collect());
+                // After an uncertain component, only the file matcher decides.
+                let mut parts = Vec::new();
+                for part in pattern.split('/') {
+                    if part.contains("**")
+                        || part.contains(['\\', '[', '{'])
+                        || (!literal_separator && part.contains(['*', '?']))
+                    {
+                        parts.push("**".to_owned());
+                        break;
+                    }
+                    parts.push(part.to_owned());
                 }
+                directory_patterns.push(parts);
             }
         }
 
         Ok(Self {
             inclusions: build_set(inclusions, inclusion_count)?,
             exclusions: build_set(exclusions, exclusion_count)?,
-            directory_patterns: directory_patterns.filter(|dirs| !dirs.is_empty()),
+            directory_patterns,
+            excluded_trees: build_set(excluded_trees, tree_count)?,
         })
     }
 
@@ -94,10 +116,12 @@ impl PathGlobFilter {
     ) -> impl Fn(&ignore::DirEntry) -> bool + use<> {
         let root = root.to_path_buf();
         let patterns = self.directory_patterns.clone();
+        let excluded = self.excluded_trees.clone();
+        let unrestricted = patterns.is_empty() || patterns.iter().any(|p| p[0] == "**");
         move |entry| {
-            let Some(patterns) = &patterns else {
+            if unrestricted && excluded.is_none() {
                 return true;
-            };
+            }
             if entry.depth() == 0 || !entry.file_type().is_some_and(|ty| ty.is_dir()) {
                 return true;
             }
@@ -105,14 +129,24 @@ impl PathGlobFilter {
                 return true;
             };
             let directory = crate::paths::display_path(relative);
-            patterns.iter().any(|parts| {
-                let mut pattern = parts.iter();
-                directory.split('/').all(|name| {
-                    pattern
-                        .next()
-                        .is_some_and(|part| part.contains(['*', '?']) || name == part)
-                }) && pattern.next().is_some()
-            })
+            if excluded
+                .as_ref()
+                .is_some_and(|set| set.is_match(&directory))
+            {
+                return false;
+            }
+            unrestricted
+                || patterns.iter().any(|parts| {
+                    let mut pattern = parts.iter();
+                    for name in directory.split('/') {
+                        match pattern.next().map(String::as_str) {
+                            Some("**") => return true,
+                            Some(part) if part.contains(['*', '?']) || name == part => (),
+                            _ => return false,
+                        }
+                    }
+                    pattern.next().is_some()
+                })
         }
     }
 

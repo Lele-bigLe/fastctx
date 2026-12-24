@@ -938,7 +938,9 @@ impl FileIdentity {
             self.len == hint.len
                 && self.creation_time == hint.creation_time
                 && self.last_write_time == hint.last_write_time
-                && self.attributes == hint.attributes
+                // Enumeration can flag a cloud reparse point while the opened file is hydrated.
+                && (self.attributes == hint.attributes
+                    || self.attributes | windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT == hint.attributes)
         })
     }
 

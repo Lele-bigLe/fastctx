@@ -69,6 +69,7 @@ pub(super) struct BatchTextContent {
     pub(super) total_is_known: bool,
     pub(super) transcoding_note: Option<String>,
     pub(super) slice_complete: bool,
+    pub(super) first_clipped: Option<usize>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -131,6 +132,7 @@ pub(super) fn read_batch_text_file(
         total_is_known,
         transcoding_note,
         slice_complete: !collector.storage_saturated,
+        first_clipped: collector.first_clipped,
     })
 }
 
@@ -146,6 +148,7 @@ struct LineCollector {
     decoded_any: bool,
     last_was_newline: bool,
     rendered: Vec<String>,
+    first_clipped: Option<usize>,
     body_tokens: LineTokenCounter,
     storage_saturated: bool,
     total_lines: usize,
@@ -166,6 +169,7 @@ impl LineCollector {
             decoded_any: false,
             last_was_newline: false,
             rendered: Vec::new(),
+            first_clipped: None,
             body_tokens: LineTokenCounter::default(),
             storage_saturated: false,
             total_lines: 0,
@@ -192,11 +196,15 @@ impl LineCollector {
             self.last_was_newline = false;
             self.current_chars = self.current_chars.saturating_add(1);
             self.current_ends_with_cr = ch == '\r';
-            if self.should_capture_current() && self.current_chars <= MAX_LINE_CHARS {
+            if self.should_capture_current() && self.current_chars <= self.line_limit() {
                 self.current_prefix.push(ch);
             }
         }
         true
+    }
+
+    fn line_limit(&self) -> usize {
+        self.budget.clamp(MAX_LINE_CHARS, 16_384)
     }
 
     fn should_capture_current(&self) -> bool {
@@ -212,18 +220,25 @@ impl LineCollector {
             return self.total_is_known;
         }
         if self.line_number >= self.offset && !self.storage_saturated {
-            if self.current_ends_with_cr && self.current_chars <= MAX_LINE_CHARS {
+            if self.current_ends_with_cr && self.current_chars <= self.line_limit() {
                 self.current_prefix.pop();
             }
             let total_chars = self
                 .current_chars
                 .saturating_sub(usize::from(self.current_ends_with_cr));
-            let content = if total_chars <= MAX_LINE_CHARS {
+            let content = if total_chars <= MAX_LINE_CHARS
+                || (total_chars <= self.line_limit()
+                    && estimate_tokens(&self.current_prefix) <= self.budget / 2)
+            {
                 std::mem::take(&mut self.current_prefix)
             } else {
+                self.first_clipped.get_or_insert(self.rendered.len());
                 format!(
                     "{}... [line truncated: {total_chars} chars total]",
                     self.current_prefix
+                        .chars()
+                        .take(MAX_LINE_CHARS)
+                        .collect::<String>()
                 )
             };
             let rendered = format!("{}\t{content}", self.line_number);
@@ -283,7 +298,7 @@ impl LineCollector {
             let truncated = self.stopped_early
                 || self.storage_saturated
                 || (shown > 0 && last < self.total_lines);
-            let notes = read_notes(
+            let mut notes = read_notes(
                 transcoding_note.as_deref(),
                 truncated.then_some(self.request_end.saturating_sub(last)),
                 self.offset,
@@ -291,6 +306,11 @@ impl LineCollector {
                 self.total_lines,
                 self.total_is_known,
             );
+            if self.first_clipped.is_some_and(|index| index < shown)
+                && let Some(terminal) = notes.last_mut()
+            {
+                mark_clipped(terminal);
+            }
             let output = assemble_text(&self.rendered, &notes);
             if estimate_tokens(&output) <= budget.value {
                 return ToolResponse::text(output);
@@ -304,6 +324,14 @@ impl LineCollector {
             self.storage_saturated = true;
         }
     }
+}
+
+pub(super) fn mark_clipped(note: &mut String) {
+    *note = note.replacen("(Complete:", "(Partial:", 1).replacen(
+        "(Partial:",
+        "(Partial: long lines truncated; use grep for omitted text;",
+        1,
+    );
 }
 
 fn read_notes(

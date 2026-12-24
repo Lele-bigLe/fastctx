@@ -2,7 +2,7 @@
 
 [English](./README.md) | **简体中文**
 
-> [FastCtx Kit v0.3.4](./memory/README.md) 通过同一个 MCP 入口提供文件工具、项目记忆与跨会话交接。打包请使用本分支修改过的 v0.2.6 引擎和[配套的 memory-manager 源码](https://github.com/Lele-bigLe/memory-manager/tree/0877840fe9908b8d66286a7181d43479bc32a926)。下方原版安装步骤只安装独立引擎。
+> [FastCtx Kit v0.3.5](./memory/README.md) 通过同一个 MCP 入口提供文件工具、项目记忆与跨会话交接。打包请使用本分支修改过的 v0.2.6 引擎和[配套的 memory-manager 源码](https://github.com/Lele-bigLe/memory-manager/tree/168a66713648b7bfcda611538787ce8aafc08f50)。下方原版安装步骤只安装独立引擎。
 
 ### 面向 AI 智能体的快速、上下文高效的仓库工具。
 
@@ -187,7 +187,7 @@ FastCtx 提供九个同级 MCP 工具：
 (Complete: requested lines 120-159 of 512 shown.)
 ```
 
-指定的 40 行已全部返回。只有预算不足以显示请求范围时，末行才给出 `Partial` 和剩余范围的续读参数。
+指定的 40 行已全部返回。预算不足时，末行会给出 `Continue with` 和剩余范围的续读参数。超长行未完整显示时会额外注明 `long lines truncated`，可用 grep 定位所需片段。
 
 已经知道多个相关文本文件时，应一次批量传入，避免为每个文件额外消耗一轮智能体往返：
 

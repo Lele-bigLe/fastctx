@@ -62,6 +62,7 @@ for (const day of days) {
     for await (const line of createInterface({ input, crlfDelay: Infinity })) {
       if (!line.slice(0, 250).includes('"function_call')) continue;
       const event = JSON.parse(line);
+      if (process.env.FASTCTX_REPLAY_FROM && event.timestamp < process.env.FASTCTX_REPLAY_FROM) continue;
       if (process.env.FASTCTX_REPLAY_BEFORE && event.timestamp >= process.env.FASTCTX_REPLAY_BEFORE) break;
       const call = event.payload;
       const id = call.call_id;

@@ -2289,7 +2289,7 @@ fn terminal_with_skips(
     tally: &SkipTally,
     shown: usize,
 ) -> Result<String, RenderPlanError> {
-    crate::skip_report::terminal_with_skips(terminal, tally, shown)
+    crate::skip_report::search_terminal_with_skips(terminal, tally, shown)
         .ok_or(RenderPlanError::InvalidTerminal)
 }
 

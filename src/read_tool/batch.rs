@@ -153,7 +153,7 @@ fn pack_entries(entries: Vec<BatchReadEntry>, budget: TokenBudget) -> ToolRespon
         let prepared = prepare_entry(entry, budget.value);
         match prepared.outcome {
             PreparedOutcome::Message(message) => {
-                let segment = format!("=== {} ===\n{message}", prepared.path);
+                let segment = (format!("=== {} ===\n{message}", prepared.path), false);
                 let mut proposed = progress.clone();
                 proposed[index] = None;
                 if !candidate_fits(&segments, &segment, &proposed, total, budget.value) {
@@ -285,7 +285,7 @@ fn prepare_entry(entry: &BatchReadEntry, collection_budget: usize) -> PreparedEn
 
 #[allow(clippy::too_many_arguments)]
 fn largest_fitting_prefix(
-    segments: &[String],
+    segments: &[(String, bool)],
     path: &str,
     entry: &BatchReadEntry,
     content: &text_file::BatchTextContent,
@@ -346,7 +346,11 @@ fn progress_after(
     })
 }
 
-fn content_segment(path: &str, content: &text_file::BatchTextContent, shown: usize) -> String {
+fn content_segment(
+    path: &str,
+    content: &text_file::BatchTextContent,
+    shown: usize,
+) -> (String, bool) {
     let last = content.first.saturating_add(shown.saturating_sub(1));
     let header = if content.total_is_known {
         format!(
@@ -362,31 +366,42 @@ fn content_segment(path: &str, content: &text_file::BatchTextContent, shown: usi
         lines.push(note.clone());
     }
     lines.extend(content.lines[..shown].iter().cloned());
-    lines.join("\n")
+    (
+        lines.join("\n"),
+        content.first_clipped.is_some_and(|index| index < shown),
+    )
 }
 
 fn candidate_fits(
-    segments: &[String],
-    candidate: &str,
+    segments: &[(String, bool)],
+    candidate: &(String, bool),
     progress: &[Option<ContinuationEntry>],
     total: usize,
     budget: usize,
 ) -> bool {
     let mut proposed = segments.to_vec();
-    proposed.push(candidate.to_string());
+    proposed.push(candidate.clone());
     estimate_tokens(&render_response(&proposed, progress, total)) <= budget
 }
 
 fn render_response(
-    segments: &[String],
+    segments: &[(String, bool)],
     progress: &[Option<ContinuationEntry>],
     total: usize,
 ) -> String {
-    let terminal = batch_terminal(progress, total);
+    let mut terminal = batch_terminal(progress, total);
+    if segments.iter().any(|(_, clipped)| *clipped) {
+        text_file::mark_clipped(&mut terminal);
+    }
     if segments.is_empty() {
         terminal
     } else {
-        format!("{}\n\n{terminal}", segments.join("\n\n"))
+        let body = segments
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        format!("{body}\n\n{terminal}")
     }
 }
 

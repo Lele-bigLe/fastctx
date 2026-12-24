@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-> [FastCtx Kit v0.3.4](./memory/README.md) combines file tools, project memory and session handoffs in one MCP server. Build this fork's modified v0.2.6 engine with the [matching memory-manager source](https://github.com/Lele-bigLe/memory-manager/tree/0877840fe9908b8d66286a7181d43479bc32a926). The upstream installation steps below install the standalone engine.
+> [FastCtx Kit v0.3.5](./memory/README.md) combines file tools, project memory and session handoffs in one MCP server. Build this fork's modified v0.2.6 engine with the [matching memory-manager source](https://github.com/Lele-bigLe/memory-manager/tree/168a66713648b7bfcda611538787ce8aafc08f50). The upstream installation steps below install the standalone engine.
 
 ### Fast, context-efficient repository tools for AI agents.
 
@@ -187,7 +187,7 @@ FastCtx provides nine MCP tools:
 (Complete: requested lines 120-159 of 512 shown.)
 ```
 
-All 40 requested lines fit. When the budget cuts a range short, the final `Partial` line gives continuation parameters for the remaining range.
+All 40 requested lines fit. When the budget cuts a range short, use the parameters after `Continue with` to read the rest. A `long lines truncated` warning means that individual lines were clipped. Use grep to locate text outside the displayed prefix.
 
 When several known text files are relevant, batch them into one call instead of paying one agent round trip per file:
 

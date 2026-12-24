@@ -77,6 +77,18 @@ pub(crate) fn terminal_with_skips(
     Some(format!("{stem}; {clause}.)"))
 }
 
+pub(crate) fn search_terminal_with_skips(
+    terminal: &str,
+    tally: &SkipTally,
+    shown: usize,
+) -> Option<String> {
+    let note = terminal_with_skips(terminal, tally, shown)?;
+    if tally.is_empty() {
+        return Some(note);
+    }
+    Some(note.replacen("(Complete:", "(Partial: incomplete coverage;", 1))
+}
+
 fn counted(count: usize, singular: &str, plural: &str) -> String {
     let noun = if count == 1 { singular } else { plural };
     format!("{count} {noun}")

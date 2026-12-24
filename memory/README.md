@@ -1,4 +1,4 @@
-# FastCtx Kit v0.3.4
+# FastCtx Kit v0.3.5
 
 一个 stdio MCP 提供 FastCtx 0.2.6 的文件工具、`project_context` 和十个记忆工具。记忆读写与文件提示共享进程内的记忆库，文件操作由随包的 Rust 引擎处理。无需单独启动 memory-manager。FastCtx 的可选 Bash 工具仍由原设置控制。
 
@@ -6,7 +6,7 @@
 
 Windows 发行目录中，MCP 的 command 填包内 `node.exe` 绝对路径，args 只传包内 `serve.mjs` 的绝对路径，名称建议为 `fastctx_kit`。支持批处理的客户端也可以直接运行 `fastctx-kit.cmd`。默认使用原 memory-manager 的记忆目录，隔离试用时指定环境变量 `MEMORY_MANAGER_DIR` 为独立绝对路径。不要同时注册重复的文件和记忆工具。
 
-在源码目录中用 Windows Node 22 或更高版本离线打包。请先用 `cargo build --release --locked` 编译本版本源码，使用 `target/release/fastctx.exe` 和具有现成依赖的[配套 memory-manager 仓库](https://github.com/Lele-bigLe/memory-manager/tree/0877840fe9908b8d66286a7181d43479bc32a926)。引擎仍显示 0.2.6，原版二进制不含本次分页、目录遍历和 Windows 写锁优化。默认产物在 `dist/fastctx-kit`，也可指定新的输出目录。已有目录不会被覆盖。
+在源码目录中用 Windows Node 22 或更高版本离线打包。请先用 `cargo build --release --locked` 编译本版本源码，使用 `target/release/fastctx.exe` 和具有现成依赖的[配套 memory-manager 仓库](https://github.com/Lele-bigLe/memory-manager/tree/168a66713648b7bfcda611538787ce8aafc08f50)。引擎仍显示 0.2.6，原版二进制不含本次分页、目录遍历和 Windows 写锁优化。默认产物在 `dist/fastctx-kit`，也可指定新的输出目录。已有目录不会被覆盖。
 
 ```text
 node memory/package.mjs <fastctx.exe> <memory-manager目录> [新的输出目录]
@@ -18,9 +18,10 @@ node memory/serve.mjs <fastctx.exe> <memory-manager目录>
 ## 使用边界
 
 - 项目摘要优先展示精确名称、本项目来源文件和本项目命中。给总览留出摘要空间后再补充泛化的全局匹配。同一连接已读的本项目条目会去重。
-- 文本批读、单读和十六进制读取在指定行数已返回时显示 Complete。预算不足时按 Partial 的剩余范围续读。简单路径模式会跳过确定不匹配的目录，复杂模式保留原遍历规则。
+- 文本读取会尝试完整显示长行。只有输出含 `Continue with` 时才按剩余范围续读。长行截断会标注 `long lines truncated`，可用 grep 定位省略的内容。跳过文件或无法进入路径时，搜索结果会标注覆盖不完整。
+- glob、grep 和批量替换可按固定路径前缀缩小遍历范围，明确排除的整棵子树（如 `!**/node_modules/**`）可直接跳过。没有固定前缀的递归搜索仍需遍历所有未排除的目录。
 - 记忆审计默认完整检查。传 `includeSources:false` 快速检查结构和正文，跳过源码变化和疑似过期待办。`issueCounts` 为各类问题截断前的数量，`pathProjects` 提示使用绝对路径的项目名。未检查的类别不返回计数。
-- 本地统计增加 `p95Ms` 和 `maxMs`。分页只统计带续读提示或下一页参数的响应，部分写入失败计为错误。已记录的历史统计保持原样。
+- 本地统计含 `p95Ms` 和 `maxMs`。分页只统计带续读提示或下一页参数的响应，部分写入失败计为错误。覆盖不完整和长行截断另计入 `incompleteCoverage` 与 `clippedReads`。历史统计保持原样。
 
 - 维护已有记忆时，已知准确名称且有足够上下文，可直接传 `name` 与局部改动。Kit 在同一连接内保留最近 512 条已展示或成功保存的版本，支持项目摘要、文件提示、检索和当前版本读取。未展示的候选和历史读取不提供版本。重连、刷新或版本淘汰后，缺失时再读。传入的 `expectedRevision` 优先，冲突需读最新内容合并。
 - 不传版本的 `content` 只用于新建。整篇覆盖须显式传版本，不能用截断内容覆盖。恢复、删除和交接继续按各自的授权与版本规则执行。
@@ -32,7 +33,7 @@ node memory/serve.mjs <fastctx.exe> <memory-manager目录>
 - v0.3 为文件关联建立按绝对路径查找的反向索引。默认记忆库的可再生快照位于 `%LOCALAPPDATA%/FastCtxKit/indexes`，仅含散列、文件属性和总览标志，不写入源码、正文、项目名或原始路径。使用自定义 `MEMORY_MANAGER_DIR` 时默认只在进程内建索引，可另设 `FASTCTX_KIT_INDEX_DIR`。磁盘快照损坏时重建，无法写入时继续使用内存索引。
 - 文件变化后按属性复用未变的索引项。项目总览换根目录会重新计算受影响的路径。实际命中仍回到当前文档检查路径、版本和源码状态。检索摘要、完整读取和详细上下文可以省略已经展示过的自动提示，历史版本、部分章节和截断内容不替代完整结果。
 - `memory_audit` 新增同项目重复正文、相似长行、别名冲突、待办与源码变化并存及混合状态诊断。候选需结合原文和源码核实。工具不自动修改、合并或删除记忆。
-- 统计中的 `startup` 表示进程开始至首次握手响应的用时（含客户端等待），`avgIndexMs` 表示反向索引构建平均耗时，`avgSearchMs` 表示候选检索排序平均耗时，不包括文件加载或项目扫描。旧版统计可继续读取。
+- `startup` 包括进程启动到握手响应的时间和客户端等待。`avgInitMs` 记录记忆模块初始化，`avgHandshakeMs` 记录转发握手到收到响应，`avgLoadMs` 记录加载候选记忆，`avgIndexMs` 记录反向索引构建，`avgSearchMs` 记录检索排序。引擎和记忆模块并行启动，各阶段不能直接相加。旧版统计仍可读取。
 
 - 不使用记忆时，单文件和批量读取均传 `includeMemory:false`，不会查关联、消耗已读标记或改变文件内容。此时也跳过 `project_context` 和 `memory_*`。
 - 本地使用统计默认按天追加到 `%LOCALAPPDATA%/FastCtxKit/stats`，只记工具或启动编号、耗时、文本字符数、文件关联命中、去重条数、分页与错误标志、索引与检索耗时。字符数只计算返回的文本块，不代表 Token。默认目录保留含当天在内的最近 30 个本地自然日，每个进程每天首次记录时清理过期的日期 TSV 文件。统计留在本机，不自动上传。设置 `FASTCTX_KIT_STATS=0` 可关闭记录和清理，`FASTCTX_KIT_STATS_DIR` 指定的自定义目录由调用方自行管理。用 `fastctx-kit.cmd --stats` 只读查看现有统计，avgMs 为平均毫秒数，hits 为关联命中次数，omitted 为省略的重复记忆条数。
@@ -47,7 +48,7 @@ node memory/serve.mjs <fastctx.exe> <memory-manager目录>
 
 ## 源码测试
 
-回放可用 `FASTCTX_REPLAY_BEFORE` 指定 UTC 时间上界（ISO 8601，含毫秒，结尾 Z），排除本轮排查。`actual` 下的 Local 统计按原会话顺序计算，FreshLocal 对每次查询使用独立连接，均只统计非全局项目的名称展示。
+回放可用 `FASTCTX_REPLAY_FROM` 和 `FASTCTX_REPLAY_BEFORE` 指定 UTC 时间范围（ISO 8601，含毫秒，结尾 Z，含起点不含终点）。`actual` 下的 Local 统计按原会话顺序计算，FreshLocal 对每次查询使用独立连接，均只统计非全局项目的名称展示。
 
 ```text
 node --test memory/context.test.mjs

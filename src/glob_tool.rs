@@ -10,7 +10,7 @@ use crate::model::ToolResponse;
 use crate::operation::{OpError, OperationCtx, RequestWorkGuard};
 use crate::path_codec::{PathRecord, ResolvedRoot, RootRequirement, resolve_search_root};
 use crate::render_plan::{LineRenderGraph, RenderPlanError};
-use crate::skip_report::{SkipTally, detail_line, terminal_with_skips};
+use crate::skip_report::{SkipTally, detail_line, search_terminal_with_skips};
 use crate::traversal::{
     SkippedPaths, TraversalCollection, TraversalFailure, TraversalLimit, collect_walk_batched,
 };
@@ -440,7 +440,7 @@ impl SkipReport {
     }
 
     fn notes(&self, shown_details: usize, terminal: &str) -> Option<Vec<Arc<str>>> {
-        let terminal = terminal_with_skips(terminal, &self.tally, shown_details)?;
+        let terminal = search_terminal_with_skips(terminal, &self.tally, shown_details)?;
         let mut notes = self.details[..shown_details].to_vec();
         notes.push(Arc::from(terminal));
         Some(notes)

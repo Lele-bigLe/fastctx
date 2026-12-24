@@ -28,6 +28,12 @@ let tools = [];
 if (!process.env.MEMORY_MANAGER_DIR && !process.env.FASTCTX_KIT_INDEX_DIR) {
   process.env.FASTCTX_KIT_INDEX_DIR = path.join(process.env.LOCALAPPDATA || os.homedir(), "FastCtxKit", "indexes");
 }
+const server = spawn(binary, ["serve"], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+server.on("error", stop);
+server.stdin.on("error", stop);
+server.on("close", code => { process.exitCode = code ?? 1; });
+for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.kill());
+const loading = performance.now();
 try {
   const file = path.join(manager, "memory-core.js");
   if (!existsSync(file)) throw new Error();
@@ -40,11 +46,14 @@ try {
   if (!tools.length || tools.some(tool => !tool.name.startsWith("memory_"))) throw new Error("Invalid memory tools");
   context = createContext(core);
 } catch (error) {
-  if (packaged) throw error;
+  if (packaged) {
+    server.kill();
+    throw error;
+  }
   console.error("memory-manager 未就绪，仅提供原版 FastCtx 工具");
 }
 
-const server = spawn(binary, ["serve"], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+const initMicros = Math.round((performance.now() - loading) * 1000);
 const pending = new Map();
 let ready = false;
 function stop(error) {
@@ -52,10 +61,7 @@ function stop(error) {
   server.kill();
   process.exit(1);
 }
-server.on("error", stop);
-server.stdin.on("error", stop);
 process.stdout.on("error", stop);
-for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.kill());
 
 async function send(stream, line) {
   if (!stream.write(line + "\n")) await once(stream, "drain");
@@ -73,7 +79,7 @@ async function forward(input, output, transform) {
 }
 
 async function request({ method, id, params }) {
-  if (method === "initialize" && context && id != null) pending.set(id, "initialize");
+  if (method === "initialize" && context && id != null) pending.set(id, { handshake: performance.now() });
   if (method === "notifications/initialized") ready = true;
   if (!context || !ready || id == null) return;
   if (method === "tools/list") pending.set(id, null);
@@ -109,9 +115,9 @@ async function request({ method, id, params }) {
 }
 
 const descriptions = {
-  inspect_local_file: "已知路径优先用此工具读源码并获取关联记忆。传普通绝对路径，多个文本用 files 批读。禁用记忆时传 includeMemory:false。按末尾 Partial 参数续读。",
-  grep: "在文件或目录中按内容搜索，支持正则、上下文、统计。续页按 Partial 提示。",
-  glob: "按路径模式查找文件，不列目录。续页按 Partial 提示。",
+  inspect_local_file: "按绝对路径读源码并获取关联记忆，多个文本用 files 批读。禁用记忆时传 includeMemory:false。仅按 Continue with 续读，长行截断可用 grep 定位。",
+  grep: "在文件或目录中按内容搜索。大目录优先限定路径或 glob 前缀。跳过文件时结果不完整，按 Continue with 续页。",
+  glob: "按路径模式查找文件。大目录优先给固定前缀，可用 !**/node_modules/** 排除子树。按 Continue with 续页。",
   replace: "机械批量替换。dry_run 预览，max_replacements 限制次数。保留编码和换行，检查并发修改。",
   memory_context: "需要详细正文、关联或源码变化清单时使用。默认扫描已登记项目，快速查询可传 includeChanges:false。只查待核对项用 view:changes。",
   memory_search: "查重时用 queries 一次传入多组名称、别名或标识符，可同时传 files。单个词用 query。结果按实体去重，limit 限制总数。已有足够上下文时直接局部保存。",
@@ -127,10 +133,11 @@ function response({ id, method, result }) {
     if (call?.name) record(call);
     return;
   }
-  if (call === "initialize") {
+  if (call?.handshake != null) {
     context.reset();
-    result.serverInfo = { name: "fastctx-kit", version: "0.3.4", title: "FastCtx Kit" };
-    record({ name: "startup", start: 0, linked: 0, omitted: 0, failed: false }, { content: [] });
+    result.serverInfo = { name: "fastctx-kit", version: "0.3.5", title: "FastCtx Kit" };
+    record({ name: "startup", start: 0, linked: 0, omitted: 0, failed: false }, { content: [] },
+      { initMicros, handshakeMicros: Math.round((performance.now() - call.handshake) * 1000) });
     result.instructions = "读源码、搜内容、找文件优先用 inspect_local_file、grep、glob，能力不足再用终端。接手项目用 project_context，复用已见提示，以当前源码为准。禁用记忆时读取传 includeMemory:false，跳过上下文与记忆工具。临时进度用 memory_handoff，长期知识用 memory_save。恢复、删除须用户明确授权。";
     return true;
   }
@@ -167,4 +174,3 @@ function response({ id, method, result }) {
 
 forward(process.stdin, server.stdin, request).then(() => server.stdin.end()).catch(stop);
 forward(server.stdout, process.stdout, response).then(() => process.stdin.destroy()).catch(stop);
-server.on("close", code => { process.exitCode = code ?? 1; });
