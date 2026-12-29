@@ -2,7 +2,7 @@
 
 [English](./README.md) | **简体中文**
 
-> [FastCtx Kit v0.3.6](./memory/README.md) 通过同一个 MCP 入口提供文件工具、项目记忆与跨会话交接。本分支已包含修改过的 v0.2.6 引擎和[记忆模块](./memory/manager/README.md)。下方原版安装步骤只安装独立引擎。
+> [FastCtx Kit v0.3.7](./memory/README.md) 通过同一个 MCP 入口提供文件工具、项目记忆与跨会话交接。本分支已包含修改过的 v0.2.6 引擎和[记忆模块](./memory/manager/README.md)。下方原版安装步骤只安装独立引擎。
 
 ### 面向 AI 智能体的快速、上下文高效的仓库工具。
 

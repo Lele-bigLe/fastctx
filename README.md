@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-> [FastCtx Kit v0.3.6](./memory/README.md) combines file tools, project memory and session handoffs in one MCP server. This branch includes both the modified v0.2.6 engine and the [memory module](./memory/manager/README.md). The upstream installation steps below install the standalone engine.
+> [FastCtx Kit v0.3.7](./memory/README.md) combines file tools, project memory and session handoffs in one MCP server. This branch includes both the modified v0.2.6 engine and the [memory module](./memory/manager/README.md). The upstream installation steps below install the standalone engine.
 
 ### Fast, context-efficient repository tools for AI agents.
 

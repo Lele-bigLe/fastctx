@@ -1,5 +1,3 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { z } from "zod";
@@ -19,6 +17,7 @@ import {
   saveEntity,
   saveHandoff,
   searchMemories,
+  warmDocuments,
 } from "./memory-core.js";
 
 const MIN_NODE_MAJOR = 18;
@@ -37,12 +36,35 @@ function log(message) {
 }
 
 const { version } = createRequire(import.meta.url)("./package.json");
-const server = new McpServer({
-  name: "memory-manager",
-  version,
-}, {
-  instructions: "项目上下文助手，按需召回已知功能、共享约定、历史决定及其来源。memory_context可按项目、任务或文件组合项目总览、直接命中与一层显式关联；memory_search适合精确查找，memory_read可展开正文和历史版本。当前会话已有且仍适用的结果可以复用，Codex自行选择如何与源码阅读组合。结果解释已知关联，不代表完整源码依赖；changed/unverified、无匹配和截断是信息提示，当前用户说明与真实源码优先。memory_save支持完整保存及带expectedRevision的局部更新；新事实在已授权范围内主动维护，没有新信息则不写入。登记projectRoot的项目在memory_context召回时自动生成reviewQueue，按任务选取相关变化核对并维护记忆后，可用memory_review_changes推进选中文件；无业务影响也可记录已核对，不要求先清空全项目清单。来源快照仅在明确核对后用refreshSources更新。删除、批量清理等不可恢复操作仍须明确确认。详细使用指导见仓库内 memory/manager/docs/codex.md。",
-});
+const definitions = new Map();
+function registerTool(name, config, handler) {
+  definitions.set(name, { config, handler });
+}
+
+// Both transports share the handlers, defaults and validation schemas.
+export async function callMemoryTool(name, args) {
+  const tool = definitions.get(name);
+  if (!tool) throw new Error("Unknown memory tool");
+  tool.input ??= z.object(tool.config.inputSchema);
+  const result = await tool.handler(tool.input.parse(args));
+  if (!result.isError && tool.config.outputSchema) {
+    tool.output ??= z.object(tool.config.outputSchema);
+    tool.output.parse(result.structuredContent);
+  }
+  return result;
+}
+
+async function createServer() {
+  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  const server = new McpServer({
+    name: "memory-manager",
+    version,
+  }, {
+    instructions: "项目上下文助手，按需召回已知功能、共享约定、历史决定及其来源。memory_context可按项目、任务或文件组合项目总览、直接命中与一层显式关联；memory_search适合精确查找，memory_read可展开正文和历史版本。当前会话已有且仍适用的结果可以复用，Codex自行选择如何与源码阅读组合。结果解释已知关联，不代表完整源码依赖；changed/unverified、无匹配和截断是信息提示，当前用户说明与真实源码优先。memory_save支持完整保存及带expectedRevision的局部更新；新事实在已授权范围内主动维护，没有新信息则不写入。登记projectRoot的项目在memory_context召回时自动生成reviewQueue，按任务选取相关变化核对并维护记忆后，可用memory_review_changes推进选中文件；无业务影响也可记录已核对，不要求先清空全项目清单。来源快照仅在明确核对后用refreshSources更新。删除、批量清理等不可恢复操作仍须明确确认。详细使用指导见仓库内 memory/manager/docs/codex.md。",
+  });
+  for (const [name, { config, handler }] of definitions) server.registerTool(name, config, handler);
+  return server;
+}
 
 const readOnlyAnnotations = {
   readOnlyHint: true,
@@ -183,7 +205,7 @@ function formatListing(listing) {
   return lines.join("\n");
 }
 
-server.registerTool(
+registerTool(
   "memory_search",
   {
     title: "搜索记忆",
@@ -216,6 +238,7 @@ server.registerTool(
         return textResult(formatListing(listing), { query, project, results: [], ...listing });
       }
       if (offset) return errorResult("offset 只适用于目录浏览");
+      await warmDocuments(project, includeDeprecated);
       const results = searchMemories(query, {
         queries,
         files,
@@ -232,7 +255,7 @@ server.registerTool(
   }
 );
 
-server.registerTool(
+registerTool(
   "memory_context",
   {
     title: "项目任务上下文",
@@ -269,6 +292,7 @@ server.registerTool(
   },
   async input => {
     try {
+      await warmDocuments(input.project);
       const context = buildMemoryContext(input);
       const text = context.entries.map(entry => [
         `### ${entry.name} [${entry.role}]`, `依据: ${entry.reasons.join("；")}`, `revision: ${entry.revision}`,
@@ -288,7 +312,7 @@ server.registerTool(
   }
 );
 
-server.registerTool(
+registerTool(
   "memory_review_changes",
   {
     title: "完成项目变化核对",
@@ -308,7 +332,7 @@ server.registerTool(
   }
 );
 
-server.registerTool(
+registerTool(
   "memory_read",
   {
     title: "读取记忆",
@@ -352,7 +376,7 @@ const versionHash = z.string().regex(/^[a-f0-9]{64}$/);
 const projectName = z.string().trim().min(1).max(300);
 const taskName = z.string().trim().min(1).max(300);
 
-server.registerTool(
+registerTool(
   "memory_handoff",
   {
     title: "读取临时交接",
@@ -385,7 +409,7 @@ server.registerTool(
   }
 );
 
-server.registerTool(
+registerTool(
   "memory_handoff_save",
   {
     title: "保存临时进度或结束交接",
@@ -411,7 +435,7 @@ server.registerTool(
   }
 );
 
-server.registerTool(
+registerTool(
   "memory_restore",
   {
     title: "恢复记忆历史版本",
@@ -429,7 +453,7 @@ server.registerTool(
   }
 );
 
-server.registerTool(
+registerTool(
   "memory_save",
   {
     title: "保存记忆",
@@ -469,7 +493,7 @@ server.registerTool(
   }
 );
 
-server.registerTool(
+registerTool(
   "memory_delete",
   {
     title: "删除记忆",
@@ -497,7 +521,7 @@ server.registerTool(
   }
 );
 
-server.registerTool(
+registerTool(
   "memory_audit",
   {
     title: "审计记忆库",
@@ -553,8 +577,9 @@ server.registerTool(
   }
 );
 
-// The kit reuses the same validated tool handlers and core cache without a second stdio process.
+// Only schema generation and the standalone entry point need the MCP SDK.
 export async function connectMemoryTools() {
+  const server = await createServer();
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
   const [local, peer] = InMemoryTransport.createLinkedPair();
@@ -573,6 +598,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     log(`unhandledRejection: ${reason}`);
     if (!connected) process.exit(1);
   });
+  const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
+  const server = await createServer();
   await server.connect(new StdioServerTransport());
   connected = true;
   log(`server v${version} 已启动，等待 MCP 客户端连接`);

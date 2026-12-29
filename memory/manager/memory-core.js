@@ -665,6 +665,36 @@ function getDocuments({ project = "*", includeDeprecated = true, force = false }
   }
 }
 
+// Only warm cold entries. Recheck their stamps synchronously before using them,
+// including when another connection replaced a file during the asynchronous read.
+async function warmRows(index, rows) {
+  let cursor = 0;
+  async function worker() {
+    while (cursor < rows.length && index === indexCache) {
+      const row = rows[cursor++];
+      if (entityDocCache.has(row.name)) continue;
+      const file = entityFilePath(row.name);
+      const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+      if (!stat) continue;
+      let content;
+      try { content = await fs.promises.readFile(file, "utf8"); }
+      catch { continue; } // The regular synchronous lookup reports persistent read errors.
+      if (index === indexCache && !entityDocCache.has(row.name)) {
+        entityDocCache.set(row.name, { fileKey: path.basename(file).toLowerCase(), stamp: fileStamp(stat), content });
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(8, rows.length) }, worker));
+}
+
+export async function warmDocuments(project, includeDeprecated = false) {
+  if (!watching || typeof project !== "string" || !project.trim()) return;
+  const start = performance.now();
+  const index = indexRows();
+  await warmRows(index, scopeDocuments(index, project.trim(), includeDeprecated));
+  loadMicros += Math.round((performance.now() - start) * 1000);
+}
+
 function loadDocument(row, force = false) {
   const cached = !force ? entityDocCache.get(row.name) : null;
   if (cached?.row === row) return cached.doc;
@@ -676,7 +706,8 @@ function loadDocument(row, force = false) {
     cached.row = row;
     return cached.doc;
   }
-  const doc = prepareDocument({ ...row, updatedAt: stat?.mtime.toISOString() });
+  const content = cached?.stamp === stamp ? cached.content ?? cached.doc.content : readEntity(row.name) || "";
+  const doc = prepareDocument({ ...row, updatedAt: stat?.mtime.toISOString(), content });
   entityDocCache.set(row.name, { fileKey: path.basename(file).toLowerCase(), row, stamp, rowKey, doc });
   return doc;
 }
@@ -900,10 +931,9 @@ function scoreQuery(scoped, query, options, project) {
 
   // Keep address and context filtering local to each independent query.
   let selected = ranked.some(hit => hit._addressCount) ? ranked.filter(hit => hit._addressCount || hit.fileMatches.length) : ranked;
-  if (options.forContext && project !== "*" && project !== "global"
-    && selected.some(item => item.project === project && item.role !== "overview")) {
+  if (options.forContext && project !== "*" && project !== "global") {
     selected = selected.filter(item => item.project === project || item._exactness || item._addressCount
-      || item._filePriority || item._coverage === 1);
+      || item._filePriority || (item._coverage === 1 && item._tier >= 4));
   }
   return selected;
 }
@@ -1047,6 +1077,24 @@ function sourceKeys(root, file, realRoot) {
   return keys;
 }
 
+export async function warmLinks() {
+  if (!watching || links) return;
+  const index = indexRows();
+  const start = performance.now();
+  linkRecords ??= cachedLinkRecords();
+  const roots = new Set();
+  const rows = index.filter(row => {
+    if (row.status === "deprecated") return false;
+    const record = linkRecords.get(revisionOf(row.name));
+    if (!record) return true;
+    if (!record.ownRoot || roots.has(record.rootHash)) return false;
+    roots.add(record.rootHash);
+    return true;
+  });
+  await warmRows(index, rows);
+  indexMicros += Math.round((performance.now() - start) * 1000);
+}
+
 function buildLinks(index) {
   const start = performance.now();
   linkRecords ??= cachedLinkRecords();
@@ -1055,6 +1103,7 @@ function buildLinks(index) {
   const roots = new Map();
   const byPath = new Map();
   const metadata = new Map();
+  const prefetched = new Map();
   const realRoots = new Map();
   const sharedRoots = new Map();
   function resolveRoot(root) {
@@ -1063,7 +1112,7 @@ function buildLinks(index) {
   }
   function meta(row) {
     if (!metadata.has(row)) {
-      const text = readEntity(row.name) || "";
+      const text = prefetched.get(row) ?? readEntity(row.name) ?? "";
       metadata.set(row, text.includes(METADATA_SECTION) ? parseMetadata(text).metadata : {});
     }
     return metadata.get(row);
@@ -1074,7 +1123,10 @@ function buildLinks(index) {
     const stat = fs.statSync(entityFilePath(row.name), { bigint: true, throwIfNoEntry: false });
     const stamp = fileStamp(stat);
     const cached = entityDocCache.get(row.name);
-    if (cached?.stamp === stamp) metadata.set(row, cached.doc.metadata);
+    if (cached?.stamp === stamp) {
+      if (cached.doc) metadata.set(row, cached.doc.metadata);
+      else prefetched.set(row, cached.content);
+    }
     let record = linkRecords.get(id);
     if (record?.stamp !== stamp) {
       const data = meta(row);
@@ -1361,8 +1413,9 @@ export function buildMemoryContext({ project, task = "", files = [], limit = 3, 
     add(byName.get(result.name), "direct", result.matchReason);
     if (result.fileMatches.length) add(byName.get(result.name), "direct", `文件匹配: ${result.fileMatches.join(", ")}`);
   };
+  // A ranked overview can be the only match without becoming a relation seed.
   const overviewHit = matches.find(hit => hit.project === project && hit.role === "overview" &&
-    (hit.exactName || hit.exactAlias || hit.fileMatches.length));
+    (!seeds.length || hit.exactName || hit.exactAlias || hit.fileMatches.length));
   for (const result of seeds) if (result.exactName) addDirect(result);
   if (overviewHit) add(byName.get(overviewHit.name), "overview", overviewHit.matchReason);
   for (const result of seeds) if (!result.exactName && priority(result) < 3) addDirect(result);

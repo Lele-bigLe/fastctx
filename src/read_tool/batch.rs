@@ -37,6 +37,14 @@ enum PreparedOutcome {
     Message(String),
 }
 
+#[derive(Clone)]
+struct Segment {
+    text: String,
+    clipped: bool,
+    failed: bool,
+    warning: bool,
+}
+
 pub(super) fn read_text_files(mut request: ReadRequest) -> ToolResponse {
     let mut entries = request
         .files
@@ -153,7 +161,13 @@ fn pack_entries(entries: Vec<BatchReadEntry>, budget: TokenBudget) -> ToolRespon
         let prepared = prepare_entry(entry, budget.value);
         match prepared.outcome {
             PreparedOutcome::Message(message) => {
-                let segment = (format!("=== {} ===\n{message}", prepared.path), false);
+                let warning = message.starts_with("Warning:");
+                let segment = Segment {
+                    text: format!("=== {} ===\n{message}", prepared.path),
+                    clipped: false,
+                    failed: !warning,
+                    warning,
+                };
                 let mut proposed = progress.clone();
                 proposed[index] = None;
                 if !candidate_fits(&segments, &segment, &proposed, total, budget.value) {
@@ -285,7 +299,7 @@ fn prepare_entry(entry: &BatchReadEntry, collection_budget: usize) -> PreparedEn
 
 #[allow(clippy::too_many_arguments)]
 fn largest_fitting_prefix(
-    segments: &[(String, bool)],
+    segments: &[Segment],
     path: &str,
     entry: &BatchReadEntry,
     content: &text_file::BatchTextContent,
@@ -346,11 +360,7 @@ fn progress_after(
     })
 }
 
-fn content_segment(
-    path: &str,
-    content: &text_file::BatchTextContent,
-    shown: usize,
-) -> (String, bool) {
+fn content_segment(path: &str, content: &text_file::BatchTextContent, shown: usize) -> Segment {
     let last = content.first.saturating_add(shown.saturating_sub(1));
     let header = if content.total_is_known {
         format!(
@@ -366,15 +376,17 @@ fn content_segment(
         lines.push(note.clone());
     }
     lines.extend(content.lines[..shown].iter().cloned());
-    (
-        lines.join("\n"),
-        content.first_clipped.is_some_and(|index| index < shown),
-    )
+    Segment {
+        text: lines.join("\n"),
+        clipped: content.first_clipped.is_some_and(|index| index < shown),
+        failed: false,
+        warning: false,
+    }
 }
 
 fn candidate_fits(
-    segments: &[(String, bool)],
-    candidate: &(String, bool),
+    segments: &[Segment],
+    candidate: &Segment,
     progress: &[Option<ContinuationEntry>],
     total: usize,
     budget: usize,
@@ -385,12 +397,12 @@ fn candidate_fits(
 }
 
 fn render_response(
-    segments: &[(String, bool)],
+    segments: &[Segment],
     progress: &[Option<ContinuationEntry>],
     total: usize,
 ) -> String {
-    let mut terminal = batch_terminal(progress, total);
-    if segments.iter().any(|(_, clipped)| *clipped) {
+    let mut terminal = batch_terminal(segments, progress, total);
+    if segments.iter().any(|segment| segment.clipped) {
         text_file::mark_clipped(&mut terminal);
     }
     if segments.is_empty() {
@@ -398,15 +410,33 @@ fn render_response(
     } else {
         let body = segments
             .iter()
-            .map(|(text, _)| text.as_str())
+            .map(|segment| segment.text.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
         format!("{body}\n\n{terminal}")
     }
 }
 
-fn batch_terminal(progress: &[Option<ContinuationEntry>], total: usize) -> String {
+fn batch_terminal(
+    segments: &[Segment],
+    progress: &[Option<ContinuationEntry>],
+    total: usize,
+) -> String {
     let pending = progress.iter().flatten().collect::<Vec<_>>();
+    let failed = segments.iter().filter(|s| s.failed).count();
+    let warnings = segments.iter().filter(|s| s.warning).count();
+    if failed + warnings > 0 {
+        let succeeded = total - pending.len() - failed - warnings;
+        let remaining = pending.len();
+        let summary = format!(
+            "{succeeded} succeeded, {failed} failed, {warnings} warnings, {remaining} pending."
+        );
+        if pending.is_empty() {
+            return format!("(Partial: {summary})");
+        }
+        let json = serde_json::to_string(&pending).expect("continuation entries serialize");
+        return format!("(Partial: {summary} Continue with files={json}.)");
+    }
     if pending.is_empty() {
         let noun = if total == 1 { "entry" } else { "entries" };
         return format!("(Complete: {total} {noun} processed.)");

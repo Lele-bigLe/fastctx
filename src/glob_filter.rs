@@ -1,6 +1,6 @@
 //! Shared positive/negative path-glob filtering for file tools.
 
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::Path;
@@ -33,7 +33,7 @@ impl GlobPatterns {
 pub(crate) struct PathGlobFilter {
     inclusions: Option<GlobSet>,
     exclusions: Option<GlobSet>,
-    directory_patterns: Vec<Vec<String>>,
+    directory_patterns: Vec<Vec<Option<GlobMatcher>>>,
     excluded_trees: Option<GlobSet>,
 }
 
@@ -90,13 +90,19 @@ impl PathGlobFilter {
                 let mut parts = Vec::new();
                 for part in pattern.split('/') {
                     if part.contains("**")
-                        || part.contains(['\\', '[', '{'])
-                        || (!literal_separator && part.contains(['*', '?']))
+                        || part.contains(['\\', '['])
+                        || (!literal_separator && part.contains(['*', '?', '{']))
                     {
-                        parts.push("**".to_owned());
+                        parts.push(None);
                         break;
                     }
-                    parts.push(part.to_owned());
+                    // A brace alternative spanning multiple components cannot be pruned here.
+                    let Ok(component) = GlobBuilder::new(part).literal_separator(true).build()
+                    else {
+                        parts.push(None);
+                        break;
+                    };
+                    parts.push(Some(component.compile_matcher()));
                 }
                 directory_patterns.push(parts);
             }
@@ -117,7 +123,7 @@ impl PathGlobFilter {
         let root = root.to_path_buf();
         let patterns = self.directory_patterns.clone();
         let excluded = self.excluded_trees.clone();
-        let unrestricted = patterns.is_empty() || patterns.iter().any(|p| p[0] == "**");
+        let unrestricted = patterns.is_empty() || patterns.iter().any(|p| p[0].is_none());
         move |entry| {
             if unrestricted && excluded.is_none() {
                 return true;
@@ -139,9 +145,9 @@ impl PathGlobFilter {
                 || patterns.iter().any(|parts| {
                     let mut pattern = parts.iter();
                     for name in directory.split('/') {
-                        match pattern.next().map(String::as_str) {
-                            Some("**") => return true,
-                            Some(part) if part.contains(['*', '?']) || name == part => (),
+                        match pattern.next() {
+                            Some(None) => return true,
+                            Some(Some(part)) if part.is_match(name) => (),
                             _ => return false,
                         }
                     }

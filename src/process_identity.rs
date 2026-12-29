@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+// Windows clients may terminate the whole process tree shortly after closing stdin.
+#[cfg(windows)]
+const PARENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+#[cfg(not(windows))]
 const PARENT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const PROCESS_INSPECTION_RETRY: Duration = Duration::from_secs(1);

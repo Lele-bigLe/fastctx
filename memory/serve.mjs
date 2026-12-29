@@ -1,7 +1,7 @@
 // FastCtx Kit owns the stdio connection. Only file and optional shell calls go to Rust.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createInterface } from "node:readline";
@@ -24,7 +24,7 @@ if (process.argv.length > 3 || !path.isAbsolute(binary)) {
   console.error("Usage: node memory/serve.mjs <absolute FastCtx binary>");
   process.exit(2);
 }
-let context, memory, timings;
+let context, timings, version, core, callMemoryTool;
 let tools = [];
 if (!process.env.MEMORY_MANAGER_DIR && !process.env.FASTCTX_KIT_INDEX_DIR) {
   process.env.FASTCTX_KIT_INDEX_DIR = path.join(process.env.LOCALAPPDATA || os.homedir(), "FastCtxKit", "indexes");
@@ -38,12 +38,19 @@ const loading = performance.now();
 try {
   const file = path.join(manager, "memory-core.js");
   if (!existsSync(file)) throw new Error();
-  const core = await import(pathToFileURL(file).href);
+  core = await import(pathToFileURL(file).href);
   timings = core.takeMemoryTimings;
   if (typeof core.linkedMemories !== "function" || typeof core.buildMemoryContext !== "function") throw new Error();
-  const { connectMemoryTools } = await import(pathToFileURL(path.join(manager, "server.js")).href);
-  memory = await connectMemoryTools();
-  tools = (await memory.listTools()).tools;
+  version = JSON.parse(readFileSync(path.join(manager, "package.json"), "utf8")).version;
+  const backend = await import(pathToFileURL(path.join(manager, "server.js")).href);
+  callMemoryTool = backend.callMemoryTool;
+  if (packaged) {
+    tools = JSON.parse(readFileSync(path.join(root, "memory-tools.json"), "utf8"));
+  } else {
+    const client = await backend.connectMemoryTools();
+    tools = (await client.listTools()).tools;
+    await client.close();
+  }
   if (!tools.length || tools.some(tool => !tool.name.startsWith("memory_"))) throw new Error("Invalid memory tools");
   context = createContext(core);
 } catch (error) {
@@ -91,9 +98,12 @@ async function request({ method, id, params }) {
   if (name === contextTool.name || tools.some(tool => tool.name === name)) {
     let result;
     try {
+      if (name === contextTool.name && typeof args.project === "string" && args.project.trim() !== "*") {
+        await core.warmDocuments(args.project);
+      }
       result = name === contextTool.name
         ? { content: [{ type: "text", text: context.project(args, call) }] }
-        : await memory.callTool({ name, arguments: name === "memory_save" ? context.prepareSave(args) : args });
+        : await callMemoryTool(name, name === "memory_save" ? context.prepareSave(args) : args);
       if (!result.isError) context.observe(name, args, result.structuredContent);
     } catch (error) {
       result = { isError: true, content: [{ type: "text", text: error.message }] };
@@ -126,7 +136,7 @@ const descriptions = {
   memory_read: "按实体名称读内容，sections 选章节。历史和来源按需传 includeHistory 或 includeSources。截断结果不可用于整篇覆盖。",
 };
 
-function response({ id, method, result }) {
+async function response({ id, method, result }) {
   if (method || !pending.has(id)) return;
   const call = pending.get(id);
   pending.delete(id);
@@ -136,7 +146,7 @@ function response({ id, method, result }) {
   }
   if (call?.handshake != null) {
     context.reset();
-    result.serverInfo = { name: "fastctx-kit", version: memory.getServerVersion().version, title: "FastCtx Kit" };
+    result.serverInfo = { name: "fastctx-kit", version, title: "FastCtx Kit" };
     record({ name: "startup", start: 0, linked: 0, omitted: 0, failed: false }, { content: [] },
       { initMicros, handshakeMicros: Math.round((performance.now() - call.handshake) * 1000) });
     result.instructions = "读源码、搜内容、找文件优先用 inspect_local_file、grep、glob，能力不足再用终端。接手项目用 project_context，复用已见提示，以当前源码为准。禁用记忆时读取传 includeMemory:false，跳过上下文与记忆工具。临时进度用 memory_handoff，长期知识用 memory_save。恢复、删除须用户明确授权。";
@@ -163,6 +173,9 @@ function response({ id, method, result }) {
   if (!call.read) return record(call, result);
   const count = result.content?.length;
   try {
+    if (!result.isError && call.read.view !== "hex" && result.content?.some(c => c.type === "text" && /^\d+\t/m.test(c.text))) {
+      await core.warmLinks();
+    }
     context.annotate(call.read, result, call);
     return result.content?.length !== count;
   } catch {

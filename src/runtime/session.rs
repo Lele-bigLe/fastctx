@@ -163,9 +163,7 @@ impl ProxySession {
                                 "The FastCtx engine connection failed while closing the session: {error}"
                             ));
                         }
-                        // Nothing was ever asked, so nothing can be owed; waiting would only stall
-                        // a client that opened the transport and changed its mind.
-                        if !journal.has_forwarded() {
+                        if !journal.needs_drain() {
                             return LinkOutcome::SessionEnded(Ok(()));
                         }
                         drain_deadline =

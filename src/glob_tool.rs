@@ -315,8 +315,8 @@ fn evaluate_match(
     output_mode: GlobOutputMode,
 ) -> Result<Option<MatchEntry>, TraversalFailure> {
     let path = entry.path();
-    let preliminary = PathRecord::without_metadata(path, &root.native);
-    if !matcher.is_match(preliminary.relative_match.as_ref()) {
+    let relative = path.strip_prefix(&root.native).unwrap_or(path);
+    if !matcher.is_match(crate::path_codec::display_path(relative)) {
         return Ok(None);
     }
     if sort == SortMode::Path
@@ -325,6 +325,7 @@ fn evaluate_match(
             .file_type()
             .is_some_and(|file_type| file_type.is_file())
     {
+        let preliminary = PathRecord::without_metadata(path, &root.native);
         let rendered = Arc::clone(&preliminary.display);
         return Ok(Some(MatchEntry {
             path: preliminary,

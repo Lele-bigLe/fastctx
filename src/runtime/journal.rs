@@ -102,7 +102,7 @@ pub(super) struct SessionJournal {
     partial_request: Vec<u8>,
     /// Set when the in-progress request outgrew replay and its bytes must be resynchronised.
     partial_request_lost: bool,
-    forwarded: bool,
+    uncertain_drain: bool,
 }
 
 impl SessionJournal {
@@ -119,19 +119,21 @@ impl SessionJournal {
             answer_line: LineBuffer::new(),
             partial_request: Vec::new(),
             partial_request_lost: false,
-            forwarded: false,
+            uncertain_drain: false,
         }
     }
 
-    /// Whether the host has asked anything yet, which is how a closing session tells "answers are
-    /// owed" from "the client opened the transport and changed its mind".
-    pub(super) fn has_forwarded(&self) -> bool {
-        self.forwarded
+    /// Only skip the EOF grace period when every request is accounted for.
+    pub(super) fn needs_drain(&self) -> bool {
+        self.uncertain_drain
+            || self.tracking_lost
+            || !self.unanswered.is_empty()
+            || !self.partial_request.is_empty()
+            || !self.answer_line.bytes.is_empty()
     }
 
     /// Records request bytes on their way to the engine. Call before writing them.
     pub(super) fn observe_request_bytes(&mut self, chunk: &[u8]) {
-        self.forwarded = true;
         for &byte in chunk {
             self.push_request_byte(byte);
         }
@@ -167,7 +169,7 @@ impl SessionJournal {
             (Some(method), None) if method == INITIALIZED_NOTIFICATION => {
                 self.cache_initialized();
             }
-            _ => {}
+            _ => self.uncertain_drain = true,
         }
         self.request_line.reset();
         self.partial_request.clear();
@@ -204,6 +206,7 @@ impl SessionJournal {
 
     fn track_request(&mut self, key: String, id: Value) {
         if self.unanswered.iter().any(|(tracked, _)| tracked == &key) {
+            self.uncertain_drain = true;
             return;
         }
         if self.unanswered.len() >= MAX_UNANSWERED_REQUESTS {

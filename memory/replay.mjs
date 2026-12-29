@@ -79,7 +79,12 @@ for (const day of days) {
           ctx.annotate(args, result);
           return result.content.length > content.length ? result.content[0].text.trimEnd() : "";
         }
-        const currentHint = measure(times, () => hint(live));
+        const started = performance.now();
+        if (args.includeMemory !== false && args.view !== "hex" && content.some(c => /^\d+\t/m.test(c.text))) {
+          await core.warmLinks();
+        }
+        const currentHint = hint(live);
+        times.push(performance.now() - started);
         const previousHint = old ? measure(baselineTimes, () => hint(old)) : "";
         const size = hint(session).length;
         const fresh = hint(createContext(core)).length;
@@ -134,6 +139,7 @@ for (const day of days) {
       }
       if (call.name === "project_context") {
         actual.projectCalls++;
+        await core.warmDocuments(project);
         const current = live.project(inputArgs);
         if (old) {
           const prior = old.project(inputArgs);
@@ -158,7 +164,10 @@ for (const day of days) {
       }
       if (call.name === "memory_search") {
         const find = library => library.searchMemories(query, { project, queries, files, limit, includeDeprecated: inputArgs.includeDeprecated, maxLimit: 20 });
-        const results = measure(searches, () => find(core));
+        const started = performance.now();
+        if (query?.trim() || queries?.length || files?.length) await core.warmDocuments(project, inputArgs.includeDeprecated);
+        const results = find(core);
+        searches.push(performance.now() - started);
         live.observe(call.name, inputArgs, { results });
         const current = results.map(hit => hit.name);
         stats.searches++;
@@ -176,6 +185,7 @@ for (const day of days) {
         stats.contexts++;
         if (inputArgs.view === "changes") continue;
         const input = { ...inputArgs, includeChanges: false };
+        await core.warmDocuments(project);
         const current = core.buildMemoryContext(input);
         live.observe(call.name, inputArgs, current);
         if (compare) {

@@ -44,6 +44,12 @@ function collect(folder) {
   }
 }
 collect("");
+// Capture the validated schemas once so file-only sessions need not start the SDK.
+process.env.MEMORY_MANAGER_DIR = manager;
+const { connectMemoryTools } = await import("./manager/server.js");
+const client = await connectMemoryTools();
+const { tools } = await client.listTools();
+await client.close();
 function copy(src, dest) {
   const target = path.join(output, dest);
   mkdirSync(path.dirname(target), { recursive: true });
@@ -54,6 +60,7 @@ if (!nodeLicense) throw new Error("The Node.js distribution license is missing")
 copy(nodeLicense, "NODE-LICENSE");
 copy(process.execPath, "node.exe");
 copy(binary, "engine/fastctx.exe");
+writeFileSync(path.join(output, "memory-tools.json"), JSON.stringify(tools));
 for (const file of ["serve.mjs", "context.mjs", "stats.mjs", "README.md"]) copy(path.join(source, file), file);
 for (const file of ["NOTICE", "LICENSE-APACHE", "THIRD_PARTY_LICENSES.md", "THIRD_PARTY_LICENSES_RUST.md"]) {
   copy(path.resolve(source, "..", file), file);

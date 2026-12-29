@@ -42,8 +42,10 @@ export function record(call, result, { indexMicros = 0, searchMicros = 0, loadMi
     const partial = footer.startsWith("(Partial:");
     const page = Boolean((partial && /Continue with |Call job_(output|list) again/.test(footer)) ||
       result?.structuredContent?.nextOffset != null || result?.structuredContent?.reviewQueue?.nextOffset != null);
-    const failed = !result || result.isError || call.failed || (call.name === "replace" && partial);
-    const gaps = partial && /files? skipped|paths? unreachable/.test(footer);
+    const batch = call.name === "inspect_local_file" && partial && /\d+ succeeded, \d+ failed, \d+ warnings, \d+ pending\./.test(footer);
+    const failed = !result || result.isError || call.failed || (call.name === "replace" && partial)
+      || (batch && /\b[1-9]\d* failed,/.test(footer));
+    const gaps = batch || (partial && /files? skipped|paths? unreachable/.test(footer));
     const clipped = partial && footer.includes("long lines truncated");
     const row = [id, ms, chars, call.linked, call.omitted, Number(page), Number(failed), indexMicros, searchMicros,
       loadMicros, initMicros, handshakeMicros, Number(gaps), Number(clipped)];
